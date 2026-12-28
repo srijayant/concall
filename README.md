@@ -1,8 +1,9 @@
 # AI Conference
 
-**Install 0.1.4 on the phone:** uninstall the previous app one last time, then download the zip, unzip, and install `ai-conference-debug.apk`. Builds from 0.1.4 on share one signing key, so later builds install over this one and keep the logins. The GitHub file page hangs on a phone (it scans the apk inside the zip and never finishes). This link serves the file directly:
+**Install 0.1.4 on the phone:** uninstall the previous app one last time, then download the zip, unzip, and install `ai-conference-debug.apk`. Builds from 0.1.4 on share one signing key, so later builds install over this one and keep the logins. The GitHub file page hangs on a phone (it scans the apk inside the zip and never finishes). These links serve the file directly:
 
 - https://raw.githubusercontent.com/srijayant/concall/cursor/seamless-login-f230/dist/ai-conference-debug.zip
+- https://gofile.io/d/mrCZONwj (backup, if the first link is blocked on your network)
 
 Allow installs from the browser if Android asks.
 

@@ -8,8 +8,8 @@ A `.apk` committed to the repo sits in GitHub's malware scan. On a phone that sc
 
 What does download:
 
-- `https://raw.githubusercontent.com/.../dist/ai-conference-debug.zip` returns `application/zip` directly. Confirmed for 0.1.3, 18,028,487 bytes, zip magic `PK`.
-- A Gofile share page also works on the phone. The 0.1.2 build was installed from one. The 0.1.3 page is linked from the README.
+- `https://raw.githubusercontent.com/.../dist/ai-conference-debug.zip` returns `application/zip` directly. Confirmed for 0.1.4, 18,038,438 bytes, zip magic `PK`.
+- A Gofile share page also works on the phone. The 0.1.2 build was installed from one. The 0.1.4 page is linked from the README.
 
 Tell the user the direct URL. Do not tell them to open the file on github.com.
 
