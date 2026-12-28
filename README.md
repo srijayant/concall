@@ -1,11 +1,12 @@
 # AI Conference
 
-**Install 0.1.3 on the phone:** uninstall the previous app, then download the zip from either link, unzip, and install `ai-conference-debug.apk`. The GitHub file page hangs on a phone (it scans the apk inside the zip and never finishes). These links serve the file directly:
+**Install 0.1.4 on the phone:** uninstall the previous app one last time, then download the zip, unzip, and install `ai-conference-debug.apk`. Builds from 0.1.4 on share one signing key, so later builds install over this one and keep the logins. The GitHub file page hangs on a phone (it scans the apk inside the zip and never finishes). This link serves the file directly:
 
-- https://gofile.io/d/96m1vldY
-- https://raw.githubusercontent.com/srijayant/concall/cursor/easier-login-4bab/dist/ai-conference-debug.zip
+- https://raw.githubusercontent.com/srijayant/concall/cursor/seamless-login-f230/dist/ai-conference-debug.zip
 
 Allow installs from the browser if Android asks.
+
+**Signing in:** tap **Sign in** on the Gemini tile and sign in to Google once. The app then opens ChatGPT, Claude, and Grok in turn; on each, tap **Continue with Google** and pick the account. No password after the first time, and no browser.
 
 A conference-call-style Android app that puts **ChatGPT, Gemini, Claude, Grok, and your own camera** on one screen — up to six tiles — with no API keys. Each AI tile is that service's own web app running in an embedded WebView; your camera/mic tile is the fifth participant. Built for OnePlus / OxygenOS, works on stock Android too.
 
@@ -35,14 +36,15 @@ Requires JDK 17+ and the Android SDK (platform 35).
 ## On-device setup (OnePlus / OxygenOS)
 
 1. Grant camera, microphone, and notification permissions on first launch.
-2. Sign in once per service. On a ChatGPT, Claude, or Grok tile, tap **Sign in** — the page opens full screen, so a password manager can fill the email login and a copied email link can be pasted back in. Gemini only accepts Google, which refuses in-app browsers: tap **Open in Chrome** (the Google account already in Chrome) or **Open Gemini app**. Sessions stay on the phone.
+2. Sign in to Google once. Tap **Sign in** on the Gemini tile; Google's own page opens full screen inside the app. Every tile shares that Google account, so when Gemini is in, the app opens the next tile that still needs an account: tap **Continue with Google** there and pick the account. Starting from any other tile works the same way. Sessions stay on the phone and survive app updates.
 3. Optional, for multiple simultaneous pop-out windows: enable Developer options → *Enable freeform windows*, or run `adb shell settings put global enable_freeform_support 1` and reboot. Without it, pop-out works as a single-window focus mode.
 4. Recommended: exclude the app from battery optimization so OxygenOS doesn't kill the session in the background (a foreground service with camera/mic/media types is used, but OxygenOS is aggressive).
 
 ## Known limitations
 
-- **Gemini** cannot complete Google sign-in inside a tile. Google blocks that page in every in-app browser. Open in Chrome, or open the Gemini app.
-- **ChatGPT, Claude, and Grok** sign in with email. “Continue with Google” on those pages is refused inside the tile; the sign-in screen stays on the email form. A magic-link email that opens in another app can be pasted back, or the code from that email typed into the page.
+- **The apps already on the phone cannot lend their logins.** Android keeps each app's session private to that app, and Chrome's too. The tiles need one sign-in of their own; after that they stay signed in.
+- **Google can still refuse the sign-in.** It decides per account and per device whether an in-app browser is acceptable. When it refuses, the tile says so and offers the service's email login instead (Gemini: Chrome, or the Gemini app). A magic-link email that opens in another app can be pasted back, or the code from that email typed into the page.
+- **Passkeys do not work in a tile.** Android only hands passkeys to browsers it trusts. On Google's page choose **Try another way** and use the password or the "Yes, it's me" prompt.
 - **Cloudflare challenges** can appear on claude.ai / grok.com; solve them manually in the tile.
 - **Voice crosstalk:** with speaker output, an AI's open mic would hear the other AIs — hence the single-open-mic rule. Headphones remove the issue entirely.
 - **Memory:** four live WebViews plus the camera is heavy; mute/remove tiles you aren't using.

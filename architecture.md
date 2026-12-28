@@ -11,7 +11,7 @@ MainActivity
   AudioController           speaker vs earpiece for the mixed output
   CallGridService           foreground service so OxygenOS does not kill the call
   PopOutActivity            reparents one WebView into its own task
-  ChromeSignIn              Custom Tab for Gemini
+  ChromeSignIn              Custom Tab, the fallback when Google refuses
 ```
 
 Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. Version is in `app/build.gradle.kts`.
@@ -30,13 +30,23 @@ Native ChatGPT / Gemini / Claude / Grok apps are launched beside the grid, never
 
 ## WebView
 
-`TileWebViewFactory` enables JavaScript, DOM storage, third-party cookies, and autofill. Each service gets its own WebView profile when `MULTI_PROFILE` exists (`tile-CHATGPT`, and so on), so their cookies do not collide.
+`TileWebViewFactory` enables JavaScript, DOM storage, third-party cookies, and autofill. All tiles use the default WebView profile, so they share one cookie store. A Google account signed in on one tile is signed in on all of them. Builds before 0.1.4 used one profile per service; those are deleted at startup.
 
-The first URL is `emailLoginUrl` when the service has one, otherwise `url`. A saved session redirects into the product. Gemini has no email URL, so it loads `https://gemini.google.com/app`.
+`BrowserIdentity` makes the WebView describe itself as the Chromium it is built from: Chromium's reduced User-Agent, and the WebView's own client hints without the "Android WebView" brand. The tile's script (mic gate, output mute) is added only on the service's own hosts (`AiService.appHosts`). Account pages load with no script of ours.
 
-Navigation stays in the tile. `http`/`https` load normally. `intent:` and `android-app:` are rewritten to an https fallback or dropped. `window.open` and `target=_blank` are forced into the same view. Downloads are ignored. File uploads are not implemented.
+The first URL is `emailLoginUrl` when the service has one, otherwise `url`. A saved session redirects into the product. Gemini has no login page of its own, so it loads `https://gemini.google.com/app`.
 
-Main-frame navigations to Google or Apple sign-in are cancelled. The email form underneath stays. `LoginUrls` decides three things: blocked sign-in, login wall, and signed-in app. The grid shows **Sign in** on a login wall. That flag reparents the same WebView into a full-screen page. After a login wall has been seen, a later signed-in URL returns to the grid. The return is posted, not done inside `onPageFinished`.
+Navigation stays in the tile. `http`/`https` load normally. `intent:` and `android-app:` are rewritten to an https fallback or dropped. `target=_blank` links are forced into the same view. A `window.open` call gets a real second WebView, held in `TileManager.popups` and drawn over the tile by `WebTile`, because an account chooser returns its answer through `window.opener`. It closes when the page closes it, or from the **Close window** control. Downloads are ignored. File uploads are not implemented.
+
+## Sign-in
+
+`LoginUrls` decides three things from a URL: login wall, signed-in app, and a sign-in Google refused. Google, Apple, and Microsoft account pages count as a login wall for every service. Gemini counts as one until the cookie store holds a Google session, since Gemini opens signed out rather than redirecting.
+
+The grid shows **Sign in** on a login wall. That reparents the same WebView into a full-screen page and, unless a login page is already showing, loads `AiService.signInUrl`: the service's login page, or Google's for Gemini. An account window opened from the grid switches to the full-screen page by itself.
+
+The state is recomputed on page start, page finish, and history updates. The last one matters: a single-page app can finish a login with a client-side route change and no page load. After a login wall has been seen, a signed-in URL ends the sign-in. The return is posted, not done inside the callback. `TileManager.onSignedIn` then reloads a Gemini tile that was waiting for Google and opens the next tile still on a login wall, skipping tiles the person already backed out of.
+
+If Google answers with `/signin/rejected` or an OAuth error page, the tile shows that and offers the service's email login, or Chrome and the native app for Gemini.
 
 ## Audio
 
@@ -54,4 +64,4 @@ Camera preview is CameraX in `CameraTile`, front camera by default. It is a part
 
 ## What is not here
 
-No accounts of our own, no tokens, no Firebase, no websocket between the AIs. They do not see each other except through the room speaker, which is why only one mic is open. Chrome's cookie jar is not the WebView's cookie jar. Signing Gemini in with Chrome does not sign the Gemini tile in.
+No accounts of our own, no tokens, no Firebase, no websocket between the AIs. They do not see each other except through the room speaker, which is why only one mic is open. Chrome's cookie jar is not the WebView's cookie jar, and neither is any native app's session. Being signed in to Chrome or to the ChatGPT app does not sign a tile in.

@@ -12,7 +12,9 @@ Read [architecture.md](architecture.md) and [learnings.md](learnings.md) before 
 
 JDK 17+ and Android SDK platform 35. The debug apk lands at `app/build/outputs/apk/debug/app-debug.apk`. `local.properties` is gitignored. Do not commit it.
 
-Login URL rules live in `app/src/main/java/com/aiconference/app/web/LoginUrls.kt` and are covered by `app/src/test/java/com/aiconference/app/web/LoginUrlsTest.kt`. Extend those tests when a host or path changes.
+Debug builds are signed with `debug.keystore` in the repo root (password `android`, the standard debug values). It is committed on purpose: a build signed with any other key cannot install over the app on the phone, and replacing the app wipes every login. Do not regenerate it.
+
+Login URL rules live in `app/src/main/java/com/aiconference/app/web/LoginUrls.kt` and are covered by `app/src/test/java/com/aiconference/app/web/LoginUrlsTest.kt`. Extend those tests when a host or path changes. `BrowserIdentityTest` covers the User-Agent.
 
 ## Shipping a build the phone can install
 
@@ -27,7 +29,10 @@ When the app binary changes:
 
 ## Rules that are easy to get wrong
 
-- Do not try to beat Google's WebView sign-in block. Stripping `wv`, hiding `X-Requested-With`, and inventing `window.chrome` were already tried. Google still refuses the page. Send Gemini through Chrome Custom Tabs or the Gemini app. Keep ChatGPT, Claude, and Grok on their email pages.
+- Google's sign-in page loads in the tile. Keep the WebView's identity plain and consistent: `BrowserIdentity` sends Chromium's reduced User-Agent and the WebView's own client hints minus the "Android WebView" brand, and that is all. Do not claim the "Google Chrome" brand, patch `navigator`, invent `window.chrome`, or run any script on an account provider's page. The build that did those was refused. The tile's script is limited to `AiService.appHosts`.
+- All tiles share one cookie store. That is what makes one Google sign-in serve four tiles. Do not give tiles separate WebView profiles again.
+- A page that calls `window.open` gets a real second WebView (`TileManager.popups`). An account chooser answers through `window.opener`, so do not fold that window back into the tile's own WebView.
+- Google can still refuse. `LoginUrls.isRefused` detects it, and the tile then offers email, Chrome, or the native app. Keep that fallback working.
 - Do not put another app inside a tile. Android will not embed a foreign window. `FreeformLauncher` can only ask for a freeform window, and OxygenOS usually ignores that and opens full screen.
 - Do not add API keys, a proxy, or a login server. The product is the services' own sites.
 - One microphone at a time. `TileManager` is the arbiter. Output mute is injected JavaScript, not a reload.
@@ -42,11 +47,12 @@ When the app binary changes:
 | Change | File |
 | --- | --- |
 | Which site a tile opens, native package, paste hosts | `tiles/AiService.kt` |
-| Login vs signed-in URL rules | `web/LoginUrls.kt` |
-| WebView, Google block, autofill, cookies | `web/TileWebView.kt` |
+| Login, signed-in, and refused URL rules | `web/LoginUrls.kt` |
+| User-Agent and client hints | `web/BrowserIdentity.kt` |
+| WebView, account windows, autofill, cookies | `web/TileWebView.kt` |
 | Sign-in screen and the grid | `ui/ConferenceScreen.kt` |
 | Open Chrome or the native app | `web/ChromeSignIn.kt`, `ui/MainActivity.kt` |
-| Mic, tile list, paste a link | `tiles/TileManager.kt` |
+| Mic, tile list, sign-in order, paste a link | `tiles/TileManager.kt` |
 | Speaker route | `audio/AudioController.kt` |
 | Pop-out window | `popout/PopOutActivity.kt`, `popout/FreeformLauncher.kt` |
 | Keep the session alive | `service/CallGridService.kt` |
