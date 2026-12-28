@@ -1,5 +1,6 @@
 package com.aiconference.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -82,7 +83,7 @@ fun ConferenceScreen(
     var showAddSheet by remember { mutableStateOf(false) }
     val signingIn = manager.tiles.firstOrNull { it.signingIn && it.kind == TileKind.WEB }
     if (signingIn != null) {
-        SignInScreen(tile = signingIn, manager = manager)
+        SignInScreen(tile = signingIn, manager = manager, actions = actions)
         return
     }
 
@@ -198,10 +199,10 @@ private fun TileCard(
             tile.poppedOut -> PoppedOutPlaceholder(tile) { actions.bringBackTile(tile) }
             tile.kind == TileKind.WEB -> {
                 WebTile(tile, manager)
-                if (tile.loginBlocked) {
-                    LoginBlockedOverlay(
+                if (tile.loginRefused) {
+                    LoginRefusedOverlay(
                         tile = tile,
-                        onEmail = { manager.beginSignIn(tile) },
+                        onEmail = { manager.beginEmailSignIn(tile) },
                         onChrome = {
                             tile.service?.let { actions.openInChrome(it.url) }
                         },
@@ -299,33 +300,34 @@ private fun RowScope.TileAction(
     }
 }
 
+/** Shown when Google turns the sign-in down: the ways in that do not need it. */
 @Composable
-private fun LoginBlockedOverlay(
+private fun LoginRefusedOverlay(
     tile: Tile,
     onEmail: () -> Unit,
     onChrome: () -> Unit,
     onNative: () -> Unit,
     nativeAvailable: Boolean,
+    modifier: Modifier = Modifier.fillMaxSize(),
 ) {
     val email = tile.service?.emailLoginUrl != null
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xE6101014))
+        modifier = modifier
+            .background(Color(0xF2101014))
             .padding(16.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            if (email) "Sign in with email" else "Sign in with Chrome",
+            "Google refused this sign-in",
             color = Color.White,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
         )
         Text(
-            if (email) "Use the email on your ${tile.label} account."
-            else "Your Google account is already in Chrome.",
+            if (email) "Use the email on your ${tile.label} account instead."
+            else "Gemini only accepts a Google account. Chrome already has yours.",
             color = Color(0xFFC8C8D0),
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
@@ -339,7 +341,7 @@ private fun LoginBlockedOverlay(
                 contentColor = Color(0xFF101014),
             ),
         ) {
-            Text(if (email) "Continue" else "Open in Chrome")
+            Text(if (email) "Use email" else "Open in Chrome")
         }
         if (!email && nativeAvailable) {
             TextButton(onClick = onNative) { Text("Open ${tile.label} app") }
@@ -351,10 +353,13 @@ private fun LoginBlockedOverlay(
 private fun SignInScreen(
     tile: Tile,
     manager: TileManager,
+    actions: ConferenceActions,
 ) {
     val clipboard = LocalClipboardManager.current
     var pasteNote by remember(tile.id) { mutableStateOf<String?>(null) }
     val service = tile.service
+
+    BackHandler { manager.signInBack(tile) }
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF101014))) {
         Row(
@@ -378,27 +383,35 @@ private fun SignInScreen(
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             WebTile(tile, manager)
-            if (tile.loginBlocked) {
-                Text(
-                    "Use the email field. Google’s button doesn’t work in the app.",
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(12.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xF0101014))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+            if (tile.loginRefused) {
+                LoginRefusedOverlay(
+                    tile = tile,
+                    onEmail = { manager.beginEmailSignIn(tile) },
+                    onChrome = { service?.let { actions.openInChrome(it.url) } },
+                    onNative = { service?.let { actions.launchNativeNow(it) } },
+                    nativeAvailable = service?.let { actions.isNativeAppInstalled(it) } == true,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                 )
             }
         }
 
-        if (service?.emailLoginUrl != null) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                pasteNote ?: when {
+                    service == AiService.GEMINI ->
+                        "Sign in to Google once. ChatGPT, Claude, and Grok then reuse this account."
+                    else ->
+                        "Tap “Continue with Google”. The account is shared by every tile, " +
+                            "so Google asks for the password only the first time."
+                },
+                color = Color(0xFF9A9AA5),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
+            if (service?.emailLoginUrl != null) {
                 TextButton(onClick = {
                     val text = clipboard.getText()?.text.orEmpty()
                     pasteNote = if (manager.pasteSignInLink(tile, text)) {
@@ -406,16 +419,7 @@ private fun SignInScreen(
                     } else {
                         "Copy the sign-in link from the email, then tap again."
                     }
-                }) { Text("Paste sign-in link") }
-                Text(
-                    pasteNote ?: when (service) {
-                        AiService.CLAUDE -> "If the email shows a code, type it in the page."
-                        else -> "Your password manager can fill this in."
-                    },
-                    color = Color(0xFF9A9AA5),
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center,
-                )
+                }) { Text("Signing in by email? Paste the link") }
             }
         }
     }

@@ -6,20 +6,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.aiconference.app.popout.PopOutActivity
 import com.aiconference.app.web.LoginUrls
 import com.aiconference.app.web.TileWebViewFactory
 import java.util.UUID
 
 /**
  * App-scoped state for the conference: the list of tiles, the WebView pool
- * (so sessions survive recomposition / pop-out moves), and mic arbitration.
+ * (so sessions survive recomposition / pop-out moves), sign-in, and mic
+ * arbitration.
  *
  * Mic policy: at most ONE web tile holds a live microphone at a time
  * ("talking to"). Everything plays audio out through the shared app session,
  * so all participants are heard; the single-mic rule prevents four voice
  * modes from capturing each other's speech through the speaker.
  */
-class TileManager(private val appContext: Context) : TileWebViewFactory.MicArbiter {
+class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     companion object {
         const val MAX_TILES = 6
@@ -37,7 +39,11 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.MicArbit
 
     private val webViews = HashMap<String, WebView>()
 
+    /** Windows opened by a tile's page, at most one per tile. */
+    private val popups = HashMap<String, WebView>()
+
     init {
+        TileWebViewFactory.dropLegacyProfiles()
         // Default roster: the four AIs plus the user's camera tile.
         addCameraTile()
         AiService.entries.forEach { addWebTile(it) }
@@ -64,6 +70,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.MicArbit
     fun removeTile(tile: Tile) {
         tiles.remove(tile)
         if (activeMicTileId == tile.id) activeMicTileId = null
+        closePopup(tile)
         webViews.remove(tile.id)?.let { wv ->
             (wv.parent as? android.view.ViewGroup)?.removeView(wv)
             wv.destroy()
@@ -82,40 +89,74 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.MicArbit
         webViews[tile.id]?.reload()
     }
 
-    fun goBack(tile: Tile) {
-        val wv = webViews[tile.id] ?: return
-        if (wv.canGoBack()) wv.goBack() else tile.service?.url?.let { wv.loadUrl(it) }
-        tile.loginBlocked = false
-    }
+    fun popupFor(tile: Tile): WebView? = popups[tile.id]
 
-    /**
-     * Open the full-screen sign-in page. Stays on an email form the user
-     * already has on screen so typed text is kept. A Google error page is
-     * replaced with the service's email login.
-     */
-    fun beginSignIn(tile: Tile) {
-        val service = tile.service ?: return
-        tiles.forEach { it.signingIn = false }
-        tile.signingIn = true
-        tile.loginBlocked = false
-        if (tile.onLoginPage) tile.sawLoginDuringSignIn = true
-        val emailUrl = service.emailLoginUrl ?: return
-        val current = webViews[tile.id]?.url
-        val alreadyOnEmail = current != null &&
-            !LoginUrls.isBlocked(current) &&
-            LoginUrls.isLoginPage(service, current)
-        if (!alreadyOnEmail) {
-            webViewFor(tile).loadUrl(emailUrl)
-        } else {
-            webViews[tile.id]?.requestFocus()
+    fun closePopup(tile: Tile) {
+        tile.popupOpen = false
+        popups.remove(tile.id)?.let { popup ->
+            (popup.parent as? android.view.ViewGroup)?.removeView(popup)
+            popup.destroy()
         }
     }
 
+    /**
+     * Open the full-screen sign-in page. A login page already on screen is
+     * kept, so typed text survives. Otherwise the service's sign-in page
+     * loads, which for Gemini is Google's own.
+     */
+    fun beginSignIn(tile: Tile) {
+        val service = tile.service ?: return
+        showSignIn(tile)
+        tile.loginRefused = false
+        val current = webViews[tile.id]?.url
+        val alreadyOnLogin = current != null &&
+            !LoginUrls.isRefused(current) &&
+            LoginUrls.isLoginPage(service, current)
+        if (alreadyOnLogin) {
+            webViews[tile.id]?.requestFocus()
+        } else {
+            webViewFor(tile).loadUrl(service.signInUrl)
+        }
+    }
+
+    /** The fallback after Google refuses: the service's own email form. */
+    fun beginEmailSignIn(tile: Tile) {
+        val emailUrl = tile.service?.emailLoginUrl ?: return
+        closePopup(tile)
+        showSignIn(tile)
+        tile.loginRefused = false
+        webViewFor(tile).loadUrl(emailUrl)
+    }
+
+    private fun showSignIn(tile: Tile) {
+        tiles.forEach { it.signingIn = false }
+        tile.signingIn = true
+        tile.signInDismissed = false
+        if (tile.onLoginPage) tile.sawLoginDuringSignIn = true
+    }
+
+    /** The person closed the sign-in screen. */
     fun finishSignIn(tile: Tile) {
+        tile.signInDismissed = true
+        endSignIn(tile)
+    }
+
+    private fun endSignIn(tile: Tile) {
+        closePopup(tile)
         tile.signingIn = false
         tile.sawLoginDuringSignIn = false
-        tile.loginBlocked = false
+        tile.loginRefused = false
         TileWebViewFactory.flushCookies()
+    }
+
+    /** Back on the sign-in screen: close the account window, then page back, then leave. */
+    fun signInBack(tile: Tile) {
+        val wv = webViews[tile.id]
+        when {
+            tile.popupOpen -> closePopup(tile)
+            wv != null && wv.canGoBack() -> wv.goBack()
+            else -> finishSignIn(tile)
+        }
     }
 
     /** Open a copied magic link in this tile. Returns false when it isn't this service. */
@@ -123,6 +164,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.MicArbit
         val service = tile.service ?: return false
         if (!LoginUrls.pasteAllowed(service, clipboardText)) return false
         val url = LoginUrls.extractHttpsUrl(clipboardText) ?: return false
+        closePopup(tile)
         tile.signingIn = true
         tile.sawLoginDuringSignIn = true
         webViewFor(tile).loadUrl(url)
@@ -142,25 +184,93 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.MicArbit
 
     fun setOutputMuted(tile: Tile, muted: Boolean) {
         tile.outputMuted = muted
-        webViews[tile.id]?.let { TileWebViewFactory.setOutputEnabled(it, !muted) }
+        val service = tile.service ?: return
+        webViews[tile.id]?.let { TileWebViewFactory.setOutputEnabled(it, service, !muted) }
     }
 
     private fun applyMicState() {
         tiles.filter { it.kind == TileKind.WEB }.forEach { tile ->
+            val service = tile.service ?: return@forEach
             val enabled = micOpen && tile.id == activeMicTileId
-            webViews[tile.id]?.let { TileWebViewFactory.setMicEnabled(it, enabled) }
+            webViews[tile.id]?.let { TileWebViewFactory.setMicEnabled(it, service, enabled) }
         }
     }
 
-    // ---- MicArbiter ----
+    // ---- TileWebViewFactory.Host ----
 
     override fun mayCaptureAudio(tileId: String): Boolean = tileId == activeMicTileId
 
     override fun onPageReady(tileId: String) {
         val tile = tileById(tileId) ?: return
+        val service = tile.service ?: return
         val wv = webViews[tileId] ?: return
         // Re-assert per-tile state after navigation resets the page's JS world.
-        TileWebViewFactory.setMicEnabled(wv, micOpen && tileId == activeMicTileId)
-        TileWebViewFactory.setOutputEnabled(wv, !tile.outputMuted)
+        TileWebViewFactory.setMicEnabled(wv, service, micOpen && tileId == activeMicTileId)
+        TileWebViewFactory.setOutputEnabled(wv, service, !tile.outputMuted)
+    }
+
+    /**
+     * One tile finished signing in. The Google account it used is now in the
+     * shared cookie store, so the next tile still on a login page opens for
+     * its own "Continue with Google".
+     */
+    override fun onSignedIn(tileId: String) {
+        val tile = tileById(tileId) ?: return
+        if (!tile.signingIn) return
+        endSignIn(tile)
+        refreshGoogleTiles(except = tile)
+        tiles.firstOrNull {
+            it !== tile && it.kind == TileKind.WEB && it.onLoginPage && !it.poppedOut && !it.signInDismissed
+        }?.let { beginSignIn(it) }
+    }
+
+    /** A Gemini tile that loaded signed out picks the Google account up on reload. */
+    private fun refreshGoogleTiles(except: Tile) {
+        if (!TileWebViewFactory.googleSignedIn()) return
+        tiles.filter { it !== except && it.service == AiService.GEMINI && it.onLoginPage }.forEach { tile ->
+            val wv = webViews[tile.id] ?: return@forEach
+            val url = wv.url
+            if (url != null && LoginUrls.isLoginPage(AiService.GEMINI, url, googleSignedIn = true)) return@forEach
+            tile.onLoginPage = false
+            wv.loadUrl(AiService.GEMINI.url)
+        }
+    }
+
+    override fun onPopupOpened(tileId: String, popup: WebView) {
+        val tile = tileById(tileId)
+        if (tile == null) {
+            popup.post { popup.destroy() }
+            return
+        }
+        closePopup(tile)
+        popups[tileId] = popup
+        tile.popupOpen = true
+        // The pop-out window only hosts the page itself.
+        if (tile.poppedOut) PopOutActivity.closeFor(tileId)
+    }
+
+    override fun onPopupPage(tileId: String, url: String) {
+        val tile = tileById(tileId) ?: return
+        val service = tile.service ?: return
+        if (!tile.popupOpen) return
+        if (LoginUrls.isRefused(url)) tile.loginRefused = true
+        if (LoginUrls.isLoginPage(service, url)) {
+            // An account window is too small to use in a quarter-screen tile.
+            if (!tile.signingIn) showSignIn(tile)
+            tile.sawLoginDuringSignIn = true
+        }
+    }
+
+    override fun onPopupClosed(tileId: String, popup: WebView) {
+        val tile = tileById(tileId)
+        // Never destroy a WebView inside its own callback.
+        popup.post {
+            if (tile != null && popups[tileId] === popup) {
+                closePopup(tile)
+            } else {
+                (popup.parent as? android.view.ViewGroup)?.removeView(popup)
+                popup.destroy()
+            }
+        }
     }
 }

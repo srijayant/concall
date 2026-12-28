@@ -16,13 +16,76 @@ class LoginUrlsTest {
     }
 
     @Test
-    fun googleAndAppleSignInAreBlocked() {
-        assertTrue(LoginUrls.isBlocked("https://accounts.google.com/o/oauth2/v2/auth"))
-        assertTrue(LoginUrls.isBlocked("https://accounts.google.com/signin/rejected"))
-        assertTrue(LoginUrls.isBlocked("https://appleid.apple.com/auth/authorize"))
-        assertTrue(LoginUrls.isBlocked("https://chatgpt.com/auth/login?error=disallowed_useragent"))
-        assertFalse(LoginUrls.isBlocked("https://gemini.google.com/app"))
-        assertFalse(LoginUrls.isBlocked("https://claude.ai/login"))
+    fun googleSignInPagesAreAllowedToLoad() {
+        assertFalse(LoginUrls.isRefused("https://accounts.google.com/o/oauth2/v2/auth?client_id=x"))
+        assertFalse(LoginUrls.isRefused("https://accounts.google.com/v3/signin/identifier?continue=x"))
+        assertFalse(LoginUrls.isRefused("https://accounts.google.com/ServiceLogin"))
+        assertFalse(LoginUrls.isRefused("https://appleid.apple.com/auth/authorize"))
+        assertFalse(LoginUrls.isRefused("https://gemini.google.com/app"))
+        assertFalse(LoginUrls.isRefused("https://claude.ai/login"))
+    }
+
+    @Test
+    fun onlyGooglesOwnRefusalCountsAsRefused() {
+        assertTrue(LoginUrls.isRefused("https://accounts.google.com/v3/signin/rejected?rrk=46"))
+        assertTrue(LoginUrls.isRefused("https://accounts.google.com/signin/rejected"))
+        assertTrue(LoginUrls.isRefused("https://accounts.google.com/signin/oauth/error?authError=abc"))
+        assertTrue(LoginUrls.isRefused("https://chatgpt.com/auth/login?error=disallowed_useragent"))
+        assertFalse(LoginUrls.isRefused("https://example.com/v3/signin/rejected"))
+    }
+
+    @Test
+    fun googleAccountHostsIncludeCountryDomainsOnly() {
+        assertTrue(LoginUrls.isGoogleSignIn("https://accounts.google.com/ServiceLogin"))
+        assertTrue(LoginUrls.isGoogleSignIn("https://accounts.google.co.in/accounts/SetSID"))
+        assertTrue(LoginUrls.isGoogleSignIn("https://accounts.google.de/accounts/SetSID"))
+        assertTrue(LoginUrls.isGoogleSignIn("https://accounts.youtube.com/accounts/SetSID"))
+        assertFalse(LoginUrls.isGoogleSignIn("https://accounts.google.com.evil.example/login"))
+        assertFalse(LoginUrls.isGoogleSignIn("https://accounts.google.evil.example/login"))
+        assertFalse(LoginUrls.isGoogleSignIn("https://gemini.google.com/app"))
+    }
+
+    @Test
+    fun accountProviderPagesAreALoginWallForEveryService() {
+        AiService.entries.forEach { service ->
+            assertTrue(LoginUrls.isLoginPage(service, "https://accounts.google.com/o/oauth2/v2/auth"))
+            assertTrue(LoginUrls.isLoginPage(service, "https://appleid.apple.com/auth/authorize"))
+            assertFalse(LoginUrls.isSignedInApp(service, "https://accounts.google.com/o/oauth2/v2/auth"))
+        }
+        assertTrue(LoginUrls.isLoginPage(AiService.GROK, "https://x.com/i/oauth2/authorize?client_id=x"))
+    }
+
+    @Test
+    fun geminiIsALoginWallUntilGoogleIsSignedIn() {
+        val app = "https://gemini.google.com/app"
+        assertTrue(LoginUrls.isLoginPage(AiService.GEMINI, app, googleSignedIn = false))
+        assertFalse(LoginUrls.isSignedInApp(AiService.GEMINI, app, googleSignedIn = false))
+        assertFalse(LoginUrls.shouldReturnToGrid(true, true, AiService.GEMINI, app, googleSignedIn = false))
+
+        assertFalse(LoginUrls.isLoginPage(AiService.GEMINI, app, googleSignedIn = true))
+        assertTrue(LoginUrls.shouldReturnToGrid(true, true, AiService.GEMINI, app, googleSignedIn = true))
+        assertTrue(LoginUrls.isLoginPage(AiService.GEMINI, AiService.GEMINI.signInUrl))
+    }
+
+    @Test
+    fun googleSessionIsReadFromTheCookieHeader() {
+        assertTrue(LoginUrls.hasGoogleSession("NID=1; SID=abc; HSID=def"))
+        assertTrue(LoginUrls.hasGoogleSession("__Secure-1PSID=abc"))
+        assertFalse(LoginUrls.hasGoogleSession("NID=1; __Host-GAPS=1:abc"))
+        assertFalse(LoginUrls.hasGoogleSession("SID="))
+        assertFalse(LoginUrls.hasGoogleSession("NOTSID=abc"))
+        assertFalse(LoginUrls.hasGoogleSession(""))
+        assertFalse(LoginUrls.hasGoogleSession(null))
+    }
+
+    @Test
+    fun tileScriptRunsOnlyOnTheServicesOwnHosts() {
+        assertTrue(LoginUrls.isServicePage(AiService.CHATGPT, "https://chatgpt.com/c/abc"))
+        assertTrue(LoginUrls.isServicePage(AiService.GEMINI, "https://gemini.google.com/app"))
+        assertFalse(LoginUrls.isServicePage(AiService.GEMINI, "https://accounts.google.com/ServiceLogin"))
+        assertFalse(LoginUrls.isServicePage(AiService.CHATGPT, "https://auth.openai.com/log-in"))
+        assertFalse(LoginUrls.isServicePage(AiService.CLAUDE, "https://notclaude.ai/new"))
+        assertFalse(LoginUrls.isServicePage(AiService.CLAUDE, null))
     }
 
     @Test

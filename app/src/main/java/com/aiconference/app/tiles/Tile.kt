@@ -25,10 +25,10 @@ class Tile(
     /** Camera tile only: which lens the self-view uses. */
     var frontCamera by mutableStateOf(true)
 
-    /** True when Google/Apple blocked sign-in inside the WebView. */
-    var loginBlocked by mutableStateOf(false)
+    /** Google turned the sign-in down. The tile offers email, Chrome, or the app instead. */
+    var loginRefused by mutableStateOf(false)
 
-    /** Current page is an email/password or magic-link login form. */
+    /** Current page is a login wall: the service's own, or an account provider's. */
     var onLoginPage by mutableStateOf(false)
 
     /** Full-screen sign-in is open for this tile. */
@@ -36,6 +36,12 @@ class Tile(
 
     /** Sign-in screen has shown a login wall, so a later app page means success. */
     var sawLoginDuringSignIn by mutableStateOf(false)
+
+    /** The person backed out of this tile's sign-in, so it is not opened for them again. */
+    var signInDismissed by mutableStateOf(false)
+
+    /** The page opened a window of its own (an account chooser), drawn over the tile. */
+    var popupOpen by mutableStateOf(false)
 
     val label: String get() = service?.label ?: "You"
 }

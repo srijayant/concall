@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Message
@@ -19,36 +20,39 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.ContextCompat
-import androidx.webkit.UserAgentMetadata
-import androidx.webkit.WebSettingsCompat
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.aiconference.app.tiles.AiService
 import com.aiconference.app.tiles.Tile
 
 /**
  * Creates and configures the WebView backing one AI tile.
  *
- * Navigation never leaves the tile. The WebView is disguised as the device's
- * real Chrome (UA + client hints) so email/password login works. Google's
- * "Sign in with Google" button is still blocked by Google policy in any
- * WebView — we detect that page and the UI offers Back + email instead.
+ * Every tile uses the same cookie store, so one Google sign-in serves all of
+ * them. Account pages (Google, Apple, Microsoft) load untouched: the tile's
+ * script is only added on the service's own hosts, and a page that opens a
+ * window of its own gets a real one, so an account chooser can hand its
+ * result back to the page that opened it.
  */
 object TileWebViewFactory {
 
-    interface MicArbiter {
+    interface Host {
         fun mayCaptureAudio(tileId: String): Boolean
         fun onPageReady(tileId: String)
+
+        /** The full-screen sign-in reached the product. */
+        fun onSignedIn(tileId: String)
+
+        fun onPopupOpened(tileId: String, popup: WebView)
+        fun onPopupPage(tileId: String, url: String)
+        fun onPopupClosed(tileId: String, popup: WebView)
     }
 
     const val INIT_SCRIPT = """
         (function() {
           if (window.__aiconfInit) return;
           window.__aiconfInit = true;
-
-          try {
-            Object.defineProperty(navigator, 'webdriver', { get: function() { return undefined; } });
-          } catch (e) {}
-          window.chrome = window.chrome || { runtime: {}, app: {}, csi: function() {}, loadTimes: function() {} };
 
           window.__aiconfStreams = [];
           window.__aiconfOutputOn = true;
@@ -82,10 +86,6 @@ object TileWebViewFactory {
             if (!window.__aiconfOutputOn) applyOutput(document);
           }).observe(document.documentElement, { childList: true, subtree: true });
 
-          window.open = function(url) {
-            if (url) window.location.href = url;
-            return window;
-          };
           document.addEventListener('click', function(e) {
             var a = e.target && e.target.closest ? e.target.closest('a') : null;
             if (a && a.target === '_blank') a.target = '_self';
@@ -93,64 +93,57 @@ object TileWebViewFactory {
         })();
     """
 
-    @SuppressLint("SetJavaScriptEnabled")
-    fun create(appContext: Context, tile: Tile, arbiter: MicArbiter): WebView {
-        val service = requireNotNull(tile.service) { "Only web tiles own a WebView" }
-        val webView = WebView(MutableContextWrapper(appContext))
+    private const val GOOGLE_COOKIE_URL = "https://accounts.google.com"
 
-        webView.layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            runCatching {
-                androidx.webkit.ProfileStore.getInstance()
-                    .getOrCreateProfile("tile-${service.name}")
-                    .let { WebViewCompat.setProfile(webView, it.name) }
+    /** Builds before 0.1.4 kept one WebView profile per service. Their data is unreachable now. */
+    fun dropLegacyProfiles() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        runCatching {
+            val store = ProfileStore.getInstance()
+            val legacy = AiService.entries.map { "tile-${it.name}" }
+            store.allProfileNames.filter { it in legacy }.forEach { name ->
+                runCatching { store.deleteProfile(name) }
             }
         }
+    }
 
-        webView.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = false
-            setSupportMultipleWindows(false)
-            javaScriptCanOpenWindowsAutomatically = false
-            loadWithOverviewMode = true
-            useWideViewPort = true
-            builtInZoomControls = true
-            displayZoomControls = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-        }
-        applyChromeIdentity(webView)
+    fun googleSignedIn(): Boolean = runCatching {
+        LoginUrls.hasGoogleSession(CookieManager.getInstance().getCookie(GOOGLE_COOKIE_URL))
+    }.getOrDefault(false)
 
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+    fun create(appContext: Context, tile: Tile, host: Host): WebView {
+        val service = requireNotNull(tile.service) { "Only web tiles own a WebView" }
+        val webView = newWebView(appContext, multipleWindows = true)
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
-                WebViewCompat.addDocumentStartJavaScript(webView, INIT_SCRIPT, setOf("*"))
+                WebViewCompat.addDocumentStartJavaScript(webView, INIT_SCRIPT, scriptOrigins(service))
             }
         }
 
         webView.webViewClient = object : WebViewClient() {
             @Deprecated("Deprecated in Java")
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
-                intercept(view, Uri.parse(url), tile)
+                intercept(view, Uri.parse(url))
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
-                return intercept(view, request.url, tile)
+                return intercept(view, request.url)
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                applyLoginState(view, tile, url, settled = false, host = host)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                // Single-page apps finish a login without a page load.
+                applyLoginState(view, tile, url, settled = true, host = host)
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                view.evaluateJavascript(INIT_SCRIPT, null)
-                applyLoginState(view, tile, url)
-                arbiter.onPageReady(tile.id)
+                if (LoginUrls.isServicePage(service, url)) view.evaluateJavascript(INIT_SCRIPT, null)
+                applyLoginState(view, tile, url, settled = true, host = host)
+                host.onPageReady(tile.id)
             }
         }
 
@@ -165,7 +158,7 @@ object TileWebViewFactory {
                         PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
                             ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
                                 PackageManager.PERMISSION_GRANTED &&
-                                arbiter.mayCaptureAudio(tile.id)
+                                host.mayCaptureAudio(tile.id)
                         else -> false
                     }
                 }
@@ -178,130 +171,115 @@ object TileWebViewFactory {
                 isUserGesture: Boolean,
                 resultMsg: Message,
             ): Boolean {
-                val transport = resultMsg.obj as WebView.WebViewTransport
-                val temp = WebView(view.context)
-                temp.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(
-                        v: WebView,
-                        request: WebResourceRequest,
-                    ): Boolean {
-                        intercept(view, request.url, tile)
-                        return true
-                    }
-                }
-                transport.webView = temp
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                val popup = createPopup(appContext, tile, host)
+                transport.webView = popup
                 resultMsg.sendToTarget()
+                host.onPopupOpened(tile.id, popup)
                 return true
             }
         }
 
         webView.setDownloadListener { _, _, _, _, _ -> }
 
-        // Email login first. A saved session redirects straight into the app.
+        // A saved session redirects the login page straight into the app.
         webView.loadUrl(service.emailLoginUrl ?: service.url)
         return webView
     }
 
     /**
-     * Look like the phone's real Chrome, not a WebView and not a fake
-     * Windows desktop. Google's "browser may not be secure" triggers hard
-     * on UA mismatch (our previous desktop UA) and on the "; wv" token.
+     * A window the page opened itself, usually an account chooser. It keeps
+     * `window.opener`, which is how the chooser returns its answer.
      */
-    private fun applyChromeIdentity(webView: WebView) {
-        val defaultUa = WebSettings.getDefaultUserAgent(webView.context)
-        val ua = defaultUa
-            .replace("; wv", "")
-            .replace(Regex("Version/\\d+\\.\\d+ "), "")
-        webView.settings.userAgentString = ua
+    private fun createPopup(appContext: Context, tile: Tile, host: Host): WebView {
+        val popup = newWebView(appContext, multipleWindows = false)
+        popup.webViewClient = object : WebViewClient() {
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                intercept(view, Uri.parse(url))
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-            runCatching {
-                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(webView.settings, emptySet())
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame) return false
+                return intercept(view, request.url)
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                url?.let { host.onPopupPage(tile.id, it) }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                url?.let { host.onPopupPage(tile.id, it) }
             }
         }
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
-            val chrome = Regex("Chrome/([\\d.]+)").find(ua)?.groupValues?.get(1) ?: "131.0.0.0"
-            fun brand(name: String, full: String) = UserAgentMetadata.BrandVersion.Builder()
-                .setBrand(name)
-                .setMajorVersion(full.substringBefore('.'))
-                .setFullVersion(full)
-                .build()
-            runCatching {
-                WebSettingsCompat.setUserAgentMetadata(
-                    webView.settings,
-                    UserAgentMetadata.Builder()
-                        .setBrandVersionList(
-                            listOf(
-                                brand("Google Chrome", chrome),
-                                brand("Chromium", chrome),
-                                brand("Not_A Brand", "8.0.0.0"),
-                            )
-                        )
-                        .setFullVersion(chrome)
-                        .setPlatform("Android")
-                        .setPlatformVersion(Build.VERSION.RELEASE ?: "14")
-                        .setArchitecture("arm")
-                        .setModel(Build.MODEL.orEmpty())
-                        .setMobile(true)
-                        .setBitness(64)
-                        .setWow64(false)
-                        .build(),
-                )
+        popup.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView) {
+                host.onPopupClosed(tile.id, window)
             }
         }
+        popup.setDownloadListener { _, _, _, _, _ -> }
+        return popup
     }
 
-    private fun applyLoginState(view: WebView, tile: Tile, url: String?) {
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun newWebView(appContext: Context, multipleWindows: Boolean): WebView {
+        val webView = WebView(MutableContextWrapper(appContext))
+        webView.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            setSupportMultipleWindows(multipleWindows)
+            javaScriptCanOpenWindowsAutomatically = false
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+        }
+        ChromeIdentity.apply(webView.settings, WebSettings.getDefaultUserAgent(appContext))
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        return webView
+    }
+
+    private fun scriptOrigins(service: AiService): Set<String> =
+        service.appHosts.flatMap { listOf("https://$it", "https://*.$it") }.toSet()
+
+    private fun applyLoginState(view: WebView, tile: Tile, url: String?, settled: Boolean, host: Host) {
         val service = tile.service
-        if (service == null || url.isNullOrBlank()) return
-        val blocked = LoginUrls.isBlocked(url)
-        tile.loginBlocked = blocked
-        tile.onLoginPage = LoginUrls.isLoginPage(service, url)
-        if (tile.signingIn && (tile.onLoginPage || blocked)) {
-            tile.sawLoginDuringSignIn = true
-        }
-        if (LoginUrls.shouldReturnToGrid(tile.signingIn, tile.sawLoginDuringSignIn, service, url)) {
+        if (service == null || url.isNullOrBlank() || url == "about:blank") return
+        val google = googleSignedIn()
+        // A refusal shown in the account window stays until that window closes.
+        if (!tile.popupOpen) tile.loginRefused = LoginUrls.isRefused(url)
+        tile.onLoginPage = LoginUrls.isLoginPage(service, url, google)
+        if (tile.signingIn && tile.onLoginPage) tile.sawLoginDuringSignIn = true
+        if (settled &&
+            LoginUrls.shouldReturnToGrid(tile.signingIn, tile.sawLoginDuringSignIn, service, url, google)
+        ) {
             // Detach the WebView only after this callback returns.
-            view.post {
-                if (!tile.signingIn) return@post
-                tile.signingIn = false
-                tile.sawLoginDuringSignIn = false
-                tile.loginBlocked = false
-                flushCookies()
-            }
+            view.post { host.onSignedIn(tile.id) }
         }
     }
 
-    private fun intercept(view: WebView, uri: Uri, tile: Tile): Boolean {
-        val scheme = uri.scheme?.lowercase() ?: return true
-        when (scheme) {
-            "http", "https" -> {
-                val url = uri.toString()
-                if (LoginUrls.isBlocked(url)) {
-                    // Leave the email form in place. Google's page cannot succeed here.
-                    tile.loginBlocked = true
-                    if (tile.signingIn) tile.sawLoginDuringSignIn = true
-                    return true
-                }
-                tile.loginBlocked = false
-                tile.service?.let { tile.onLoginPage = LoginUrls.isLoginPage(it, url) }
-                return false
-            }
-            "about", "javascript", "blob", "data" -> return false
+    private fun intercept(view: WebView, uri: Uri): Boolean =
+        when (uri.scheme?.lowercase()) {
+            "http", "https", "about", "javascript", "blob", "data" -> false
             "intent" -> {
                 rewriteIntent(uri.toString())?.let { view.loadUrl(it) }
-                return true
+                true
             }
             "android-app" -> {
                 rewriteAndroidApp(uri)?.let { view.loadUrl(it) }
-                return true
+                true
             }
-            else -> return true
+            else -> true
         }
-    }
-
-    fun isBlockedLoginUrl(url: String?): Boolean = url?.let { LoginUrls.isBlocked(it) } == true
 
     fun flushCookies() {
         runCatching { CookieManager.getInstance().flush() }
@@ -327,11 +305,13 @@ object TileWebViewFactory {
         return null
     }
 
-    fun setMicEnabled(webView: WebView, enabled: Boolean) {
+    fun setMicEnabled(webView: WebView, service: AiService, enabled: Boolean) {
+        if (!LoginUrls.isServicePage(service, webView.url)) return
         webView.evaluateJavascript("window.__aiconfSetMic && window.__aiconfSetMic($enabled);", null)
     }
 
-    fun setOutputEnabled(webView: WebView, enabled: Boolean) {
+    fun setOutputEnabled(webView: WebView, service: AiService, enabled: Boolean) {
+        if (!LoginUrls.isServicePage(service, webView.url)) return
         webView.evaluateJavascript("window.__aiconfSetOutput && window.__aiconfSetOutput($enabled);", null)
     }
 }
