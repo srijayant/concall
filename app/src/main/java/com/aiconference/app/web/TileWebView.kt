@@ -242,7 +242,7 @@ object TileWebViewFactory {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
         }
-        ChromeIdentity.apply(webView.settings, WebSettings.getDefaultUserAgent(appContext))
+        BrowserIdentity.apply(webView.settings, WebSettings.getDefaultUserAgent(appContext))
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         return webView
