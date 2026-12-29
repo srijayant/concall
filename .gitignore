@@ -16,3 +16,8 @@ captures/
 *.pem
 keystore.properties
 signing.properties
+
+# Built apps are not committed either.
+dist/
+*.apk
+*.aab
