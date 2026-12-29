@@ -22,20 +22,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.aiconference.app.tiles.TileManager
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TurnOrderSheet(manager: TileManager, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF1A1A20)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Look.Paper) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Who speaks, in order", color = Color.White)
-            Text("Long-press a row and drag it. The next speaker waits until this reply goes quiet.", color = Color(0xFF9A9AA5))
+            Text("Who speaks, in order", style = Look.heading(22.sp), color = Look.Ink)
+            Text("Long-press a row and drag it. The next speaker waits until this reply goes quiet.", color = Look.Quiet)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("Random order each round", color = Color.White, modifier = Modifier.weight(1f))
+                Text("Random order each round", color = Look.Ink, modifier = Modifier.weight(1f))
                 Switch(checked = manager.turnRandom, onCheckedChange = { manager.updateTurnRandom(it) })
             }
             val order = manager.turnSnapshot().also { manager.turnRevision }
@@ -46,7 +46,7 @@ fun TurnOrderSheet(manager: TileManager, onDismiss: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF101014))
+                        .background(Look.Ground)
                         .pointerInput(index, manager.turnSnapshot()) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { from = index; dragged = 0f },
@@ -69,7 +69,7 @@ fun TurnOrderSheet(manager: TileManager, onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("${index + 1}", color = service.accent, modifier = Modifier.padding(end = 12.dp))
-                    Text(service.label, color = Color.White, modifier = Modifier.weight(1f))
+                    Text(service.label, color = Look.Ink, modifier = Modifier.weight(1f))
                     TextButton(onClick = { manager.moveTurn(index, (index - 1).coerceAtLeast(0)) }) { Text("Up") }
                     TextButton(onClick = {
                         manager.moveTurn(index, (index + 1).coerceAtMost(manager.turnSnapshot().lastIndex))

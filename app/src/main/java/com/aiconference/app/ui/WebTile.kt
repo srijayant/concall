@@ -1,5 +1,7 @@
 package com.aiconference.app.ui
 
+import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,18 +33,26 @@ import com.aiconference.app.tiles.TileManager
 import com.aiconference.app.web.WebViewHost
 
 /**
- * Hosts a pooled WebView inside the grid. The WebView is reparented in and
- * out (rather than recreated) so the AI session survives tile reordering,
- * grid resizes, and round-trips through the pop-out window.
+ * Hosts a pooled WebView, full screen or [covered] by another screen. The WebView is reparented in and
+ * out (rather than recreated) so the AI session survives moving between
+ * screens and round-trips through the pop-out window.
  *
  * A window the page opened itself (an account chooser) is drawn on top of
  * the page, with a control to close it.
  */
 @Composable
-fun WebTile(tile: Tile, manager: TileManager, modifier: Modifier = Modifier) {
+fun WebTile(tile: Tile, manager: TileManager, modifier: Modifier = Modifier, covered: Boolean = false) {
     val context = LocalContext.current
     val appContext = context.applicationContext
-    val container = remember(tile.id) { FrameLayout(context) }
+    val container = remember(tile.id) {
+        FrameLayout(context).apply {
+            // A page behind another screen must not be read out or take focus.
+            if (covered) {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
+        }
+    }
     val popupOpen = tile.popupOpen
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -60,7 +70,7 @@ fun WebTile(tile: Tile, manager: TileManager, modifier: Modifier = Modifier) {
                 }
             },
         )
-        if (popupOpen) {
+        if (popupOpen && !covered) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)

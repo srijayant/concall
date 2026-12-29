@@ -34,6 +34,9 @@ class Tile(
     /** Current page is a login wall: the service's own, or an account provider's. */
     var onLoginPage by mutableStateOf(false)
 
+    /** The first page has finished loading, so [onLoginPage] can be trusted. */
+    var checked by mutableStateOf(false)
+
     /** Full-screen sign-in is open for this tile. */
     var signingIn by mutableStateOf(false)
 

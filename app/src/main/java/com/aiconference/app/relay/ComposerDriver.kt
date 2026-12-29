@@ -6,7 +6,11 @@ package com.aiconference.app.relay
  */
 object ComposerDriver {
 
-    fun sendScript(adapter: SiteAdapter, text: String): String {
+    /**
+     * Types only. Several sites show or enable their send button a moment after
+     * the text lands, so pressing it is a separate step.
+     */
+    fun typeScript(adapter: SiteAdapter, text: String): String {
         val payload = JsStrings.quote(text)
         return """
             (function() {
@@ -15,10 +19,28 @@ object ComposerDriver {
               if (!composer) return JSON.stringify({ ok: false, error: "composer not found" });
               var before = assistantText();
               typeInto(composer, $payload);
-              var send = first(sendButtons);
-              if (send) send.click();
-              else composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
               return JSON.stringify({ ok: true, before: before });
+            })();
+        """.trimIndent()
+    }
+
+    /** Presses send. With [orEnter], falls back to the Enter key when no send button is ready. */
+    fun pressScript(adapter: SiteAdapter, orEnter: Boolean): String {
+        return """
+            (function() {
+              ${helpers(adapter)}
+              var send = null;
+              for (var i = 0; i < sendButtons.length && !send; i++) {
+                var el = document.querySelector(sendButtons[i]);
+                if (el && !el.disabled && el.getAttribute('aria-disabled') !== 'true') send = el;
+              }
+              if (send) { send.click(); return JSON.stringify({ ok: true }); }
+              var composer = first(composers);
+              if ($orEnter && composer) {
+                composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+                return JSON.stringify({ ok: true });
+              }
+              return JSON.stringify({ ok: false });
             })();
         """.trimIndent()
     }

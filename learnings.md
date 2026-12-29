@@ -75,6 +75,10 @@ The single-mic rule also meant the AIs could not hear each other. Every tile may
 
 Opening every mic was not enough. On the phone the person could hear every tile and talk to every tile, and the tiles still could not hear each other. Voice capture turns on echo cancellation, which subtracts whatever the speaker is playing from the microphone. The other AIs are exactly that sound. The tile's `getUserMedia` wrapper now asks for `echoCancellation: false` and `noiseSuppression: false`. `AudioController` stays in normal mode, because communication mode turns echo cancellation back on. Headphones make this worse, not better: they keep the other voices out of the microphone. Whether the AIs hear each other after that change has not been confirmed on the phone.
 
+## Pressing send in the same script as typing misses the button
+
+The first relay typed and looked for the send button in one script. ChatGPT shows that button only after it has noticed the text, so there was nothing to press. The driver now types, then tries the button every 300 ms, and falls back to the Enter key. This follows from how the script ran, not from a phone run.
+
 ## Text relay and turns are not phone-tested
 
 0.1.8 added Text mode and Turns mode. Neither has been run on a phone. A site redesign can hide the composer, and voice that plays only through Web Audio may never produce a playback level. Until a signed-in phone run says otherwise, treat the adapter locators and the silence gate as unproven.

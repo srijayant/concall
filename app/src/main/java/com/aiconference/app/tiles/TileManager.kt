@@ -12,6 +12,7 @@ import com.aiconference.app.ConferenceMode
 import com.aiconference.app.popout.PopOutActivity
 import com.aiconference.app.relay.RelayMessage
 import com.aiconference.app.relay.RelaySession
+import com.aiconference.app.relay.RelayThread
 import com.aiconference.app.relay.SiteAdapters
 import com.aiconference.app.turns.SilenceGate
 import com.aiconference.app.turns.TurnOrder
@@ -33,6 +34,13 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     companion object {
         const val MAX_TILES = 6
         private const val TURN_POLL_MS = 200L
+        private const val SPEAKING_LEVEL = 0.02f
+        private const val SPEAKING_HOLD_MS = 1200L
+        private const val PREFS = "ui"
+        private const val PREF_SETUP_DONE = "setup_done"
+
+        /** Gemini's website has no voice mode, so a turn given to it would never end. */
+        private val VOICES = listOf(AiService.CHATGPT, AiService.GROK, AiService.CLAUDE)
     }
 
     val tiles = mutableStateListOf<Tile>()
@@ -41,11 +49,26 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     var micOpen by mutableStateOf(true)
         private set
 
-    var mode by mutableStateOf(ConferenceMode.GRID)
+    var mode by mutableStateOf(ConferenceMode.TEXT)
         private set
 
     val relayMessages = mutableStateListOf<RelayMessage>()
     var relayBusy by mutableStateOf(false)
+        private set
+
+    /** AIs the person has switched off for the next message. */
+    val leftOut = mutableStateListOf<AiService>()
+
+    /** The sign-in list. Shown on first run, and again whenever the person asks for it. */
+    var showPeople by mutableStateOf(!prefs().getBoolean(PREF_SETUP_DONE, false))
+        private set
+
+    /** The AI whose own page is open full screen. */
+    var openPage by mutableStateOf<Tile?>(null)
+        private set
+
+    /** Whose voice is coming out of the phone during a call, as far as the page lets us hear it. */
+    var speaking by mutableStateOf<AiService?>(null)
         private set
 
     var turnRandom by mutableStateOf(false)
@@ -59,14 +82,18 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     var micPermissionRequester: ((done: () -> Unit) -> Unit)? = null
 
     private val webViews = HashMap<String, WebView>()
-    private val turns = TurnOrder()
+    private val turns = TurnOrder(VOICES)
+
+    /** Tiles whose page took the microphone during this call. */
+    private val voiceUsed = mutableSetOf<String>()
+    private var lastHeardAt = 0L
     private val silence = SilenceGate()
     private val handler = Handler(Looper.getMainLooper())
     private var nextMessageId = 1L
     private var pendingReplies = 0
     private val relay = RelaySession(
         webViewFor = { service -> tileFor(service)?.let { webViewFor(it) } },
-        onReply = { service, text -> finishRelayReply(service, text) },
+        onReply = { service, text, failed -> finishRelayReply(service, text, failed) },
     )
     private val pollTurns = object : Runnable {
         override fun run() {
@@ -81,8 +108,28 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
             TileWebViewFactory.readLevel(webView, service) { level ->
                 if (mode != ConferenceMode.TURNS || turns.current() != service) return@readLevel
                 if (silence.onLevel(level, TURN_POLL_MS)) advanceTurn()
-                else if (silence.heardSpeech) turnStatus = "${service.label} is speaking"
+                else if (silence.heardSpeech) {
+                    speaking = service
+                    turnStatus = "Speaking now. The others wait."
+                }
             }
+            handler.postDelayed(this, TURN_POLL_MS)
+        }
+    }
+
+    /** Everyone at once: whoever is loudest is shown as the speaker. */
+    private val pollEveryone = object : Runnable {
+        override fun run() {
+            if (mode != ConferenceMode.EVERYONE) return
+            VOICES.forEach { service ->
+                val webView = tileFor(service)?.let { webViews[it.id] } ?: return@forEach
+                TileWebViewFactory.readLevel(webView, service) { level ->
+                    if (mode != ConferenceMode.EVERYONE || level < SPEAKING_LEVEL) return@readLevel
+                    speaking = service
+                    lastHeardAt = System.currentTimeMillis()
+                }
+            }
+            if (System.currentTimeMillis() - lastHeardAt > SPEAKING_HOLD_MS) speaking = null
             handler.postDelayed(this, TURN_POLL_MS)
         }
     }
@@ -115,20 +162,32 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         return tile
     }
 
-    fun removeTile(tile: Tile) {
-        tiles.remove(tile)
-        closePopup(tile)
-        webViews.remove(tile.id)?.let { wv ->
-            (wv.parent as? android.view.ViewGroup)?.removeView(wv)
-            wv.destroy()
-        }
-    }
-
     fun tileById(id: String): Tile? = tiles.firstOrNull { it.id == id }
 
     /** Get or lazily create the WebView backing a web tile. */
     fun webViewFor(tile: Tile): WebView =
         webViews.getOrPut(tile.id) { TileWebViewFactory.create(appContext, tile, this) }
+
+    private fun prefs() = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun openPeople() {
+        showPeople = true
+    }
+
+    fun finishPeople() {
+        showPeople = false
+        prefs().edit().putBoolean(PREF_SETUP_DONE, true).apply()
+    }
+
+    /** Show one AI's own page. A page still on a login wall goes to sign-in instead. */
+    fun openPageOf(service: AiService) {
+        val tile = tileFor(service) ?: return
+        if (tile.onLoginPage) beginSignIn(tile) else openPage = tile
+    }
+
+    fun closePage() {
+        openPage = null
+    }
 
     fun peekWebView(tile: Tile): WebView? = webViews[tile.id]
 
@@ -236,23 +295,63 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     fun switchMode(next: ConferenceMode) {
         if (mode == next) return
+        val previous = mode
         mode = next
+        speaking = null
         if (next == ConferenceMode.TEXT) ensureRelayTiles()
         if (next == ConferenceMode.TURNS) beginTurn() else stopTurns()
+        if (next == ConferenceMode.EVERYONE) {
+            VOICES.forEach { startVoice(it) }
+            handler.removeCallbacks(pollEveryone)
+            handler.post(pollEveryone)
+        }
+        if (next == ConferenceMode.TEXT && previous != ConferenceMode.TEXT) endVoice()
         applyMicState()
         applyOutputState()
     }
 
-    fun sendRelay(text: String) {
-        if (relayBusy || text.isBlank()) return
+    /** Signed in and not switched off, in the order they are listed. */
+    fun recipients(): List<AiService> = AiService.entries.filter { service ->
+        service !in leftOut && tileFor(service)?.let { it.checked && !it.onLoginPage } == true
+    }
+
+    fun toggleRecipient(service: AiService) {
+        if (!leftOut.remove(service)) leftOut.add(service)
+    }
+
+    /** One message to everyone who is switched on, or to [only] one of them. */
+    fun sendRelay(text: String, only: AiService? = null): Boolean {
+        if (text.isBlank()) return false
+        val to = if (only != null) listOf(only) else recipients()
+        return startRound(text, to.associateWith { text })
+    }
+
+    /** Pass the answers in [messageId]'s round around, so each AI responds to the others. */
+    fun letThemReply(messageId: Long): Boolean {
+        val answers = RelayThread.answers(RelayThread.roundOf(relayMessages, messageId))
+        return startRound("Reply to each other.", RelayThread.crossTalk(answers, recipients()))
+    }
+
+    /** Ask the others about one AI's answer. */
+    fun askOthersAbout(message: RelayMessage): Boolean {
+        val from = message.from ?: return false
+        return startRound(
+            "What do you think of ${from.label}’s answer?",
+            RelayThread.crossTalk(mapOf(from to message.text), recipients()),
+        )
+    }
+
+    private fun startRound(shown: String, texts: Map<AiService, String>): Boolean {
+        if (relayBusy || texts.isEmpty()) return false
         ensureRelayTiles()
         relayBusy = true
-        relayMessages.add(RelayMessage(nextMessageId++, null, text))
-        SiteAdapters.all.forEach { adapter ->
-            relayMessages.add(RelayMessage(nextMessageId++, adapter.service, "", pending = true))
+        relayMessages.add(RelayMessage(nextMessageId++, null, shown))
+        texts.keys.forEach { service ->
+            relayMessages.add(RelayMessage(nextMessageId++, service, "", pending = true))
         }
-        pendingReplies = SiteAdapters.all.size
-        relay.send(text)
+        pendingReplies = texts.size
+        relay.send(texts)
+        return true
     }
 
     fun turnSnapshot() = turns.snapshot()
@@ -283,15 +382,15 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         }
     }
 
-    private fun tileFor(service: AiService): Tile? =
+    fun tileFor(service: AiService): Tile? =
         tiles.firstOrNull { it.kind == TileKind.WEB && it.service == service }
 
-    private fun finishRelayReply(service: AiService, text: String) {
+    private fun finishRelayReply(service: AiService, text: String, failed: Boolean) {
         val index = relayMessages.indexOfLast { it.from == service && it.pending }
         if (index >= 0) {
-            relayMessages[index] = relayMessages[index].copy(text = text, pending = false)
+            relayMessages[index] = relayMessages[index].copy(text = text, pending = false, failed = failed)
         } else {
-            relayMessages.add(RelayMessage(nextMessageId++, service, text))
+            relayMessages.add(RelayMessage(nextMessageId++, service, text, failed = failed))
         }
         pendingReplies -= 1
         if (pendingReplies <= 0) relayBusy = false
@@ -299,21 +398,40 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     private fun beginTurn() {
         silence.reset()
+        speaking = null
         val service = turns.current()
-        turnStatus = "Waiting for ${service.label}"
+        turnStatus = "Your turn to talk. ${service.label} is listening."
         turnRevision += 1
         applyMicState()
         applyOutputState()
-        tileFor(service)?.let { tile ->
-            webViews[tile.id]?.let { TileWebViewFactory.startVoice(it, service) }
-        }
+        startVoice(service)
         handler.removeCallbacks(pollTurns)
         handler.post(pollTurns)
     }
 
     private fun advanceTurn() {
-        turns.advance()
+        // Someone who is not signed in has nothing to say, so pass over them.
+        for (step in VOICES.indices) {
+            turns.advance()
+            if (tileFor(turns.current())?.onLoginPage == false) break
+        }
         beginTurn()
+    }
+
+    /** Press the page's voice button, unless that page already has the microphone. */
+    private fun startVoice(service: AiService) {
+        val tile = tileFor(service) ?: return
+        if (tile.id in voiceUsed) return
+        webViews[tile.id]?.let { TileWebViewFactory.startVoice(it, service) }
+    }
+
+    /**
+     * The call is over. A page left in voice mode keeps the microphone and
+     * hides the box that the group chat types into, so it is loaded again.
+     */
+    private fun endVoice() {
+        voiceUsed.forEach { id -> webViews[id]?.reload() }
+        voiceUsed.clear()
     }
 
     private fun stopTurns() {
@@ -339,13 +457,13 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     }
 
     private fun micAllowed(service: AiService): Boolean = when (mode) {
-        ConferenceMode.GRID -> true
+        ConferenceMode.EVERYONE -> true
         ConferenceMode.TEXT -> false
         ConferenceMode.TURNS -> service == turns.current()
     }
 
     private fun outputAllowed(service: AiService): Boolean = when (mode) {
-        ConferenceMode.GRID -> true
+        ConferenceMode.EVERYONE -> true
         ConferenceMode.TEXT -> false
         ConferenceMode.TURNS -> service == turns.current()
     }
@@ -354,6 +472,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     override fun onMicRequested(tileId: String) {
         val tile = tileById(tileId) ?: return
+        voiceUsed += tileId
         // Pressing the page's mic button means this tile should hear.
         if (tile.micMuted) setTileMicMuted(tile, false)
     }
@@ -365,6 +484,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     override fun onPageReady(tileId: String) {
         val tile = tileById(tileId) ?: return
         val service = tile.service ?: return
+        tile.checked = true
         val wv = webViews[tileId] ?: return
         // Re-assert per-tile state after navigation resets the page's JS world.
         TileWebViewFactory.setMicEnabled(wv, service, micOpen && !tile.micMuted && micAllowed(service))

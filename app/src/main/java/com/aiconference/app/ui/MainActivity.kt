@@ -9,9 +9,10 @@ import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -48,7 +49,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 Toast.makeText(
                     this,
-                    "Allow the microphone for AI Conference in Android Settings",
+                    "Allow the microphone for AI Con Call in Android Settings",
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val manager = ConferenceApp.tileManager(this)
         manager.micPermissionRequester = askForMic
         audio = AudioController(this)
@@ -87,7 +89,7 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Look.Ink, surface = Look.Paper)) {
                 ConferenceScreen(
                     manager = manager,
                     actions = actions,
@@ -136,13 +138,13 @@ class MainActivity : ComponentActivity() {
         AlertDialog.Builder(this)
             .setTitle("Opens ${service.label} as a separate app")
             .setMessage(
-                "Android cannot put another app inside a tile, so ${service.label} " +
+                "Android cannot put another app inside this one, so ${service.label} " +
                     "will open on its own. This phone usually opens it full screen.\n\n" +
                     "To make it a small floating window:\n" +
                     "1. Open Recents (the square / swipe-up-and-hold)\n" +
                     "2. Long-press ${service.label}\n" +
                     "3. Tap Floating window\n\n" +
-                    "Then switch back here — the grid stays running.",
+                    "Then switch back here — the call keeps running.",
             )
             .setPositiveButton("Open ${service.label}") { _, _ ->
                 FreeformLauncher.launchNativeApp(this, service)

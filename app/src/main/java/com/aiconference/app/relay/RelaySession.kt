@@ -7,37 +7,53 @@ import com.aiconference.app.tiles.AiService
 import org.json.JSONObject
 
 /**
- * Sends one typed message to each adapter's WebView and waits until that
+ * Types a message into each AI's WebView and waits until that
  * site's assistant reply stops changing. The tiles do the talking; this
  * class only drives them and reports the text back.
  */
 class RelaySession(
     private val webViewFor: (AiService) -> WebView?,
-    private val onReply: (AiService, String) -> Unit,
+    private val onReply: (service: AiService, text: String, failed: Boolean) -> Unit,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var generation = 0
 
-    fun send(text: String) {
+    /** Sends each AI its own text. In an ordinary round every text is the same. */
+    fun send(texts: Map<AiService, String>) {
         generation += 1
         val mine = generation
-        SiteAdapters.all.forEach { adapter ->
-            val webView = webViewFor(adapter.service)
+        texts.forEach { (service, text) ->
+            val adapter = SiteAdapters.forService(service)
+            val webView = webViewFor(service)
             if (webView == null) {
-                onReply(adapter.service, adapter.blocker)
+                onReply(service, adapter.blocker, true)
                 return@forEach
             }
-            webView.evaluateJavascript(ComposerDriver.sendScript(adapter, text)) { raw ->
+            webView.evaluateJavascript(ComposerDriver.typeScript(adapter, text)) { raw ->
                 if (mine != generation) return@evaluateJavascript
-                val sent = parse(raw)
-                if (sent == null || !sent.optBoolean("ok")) {
-                    val error = sent?.optString("error").orEmpty().ifBlank { "composer not found" }
-                    onReply(adapter.service, "$error. ${adapter.blocker}")
+                val typed = parse(raw)
+                if (typed == null || !typed.optBoolean("ok")) {
+                    val error = typed?.optString("error").orEmpty().ifBlank { "composer not found" }
+                    onReply(service, "$error. ${adapter.blocker}", true)
                 } else {
-                    waitForReply(adapter, webView, sent.optString("before"), mine, startedAt = System.currentTimeMillis())
+                    pressSend(adapter, webView, typed.optString("before"), mine, triesLeft = SEND_TRIES)
                 }
             }
         }
+    }
+
+    private fun pressSend(adapter: SiteAdapter, webView: WebView, before: String, mine: Int, triesLeft: Int) {
+        handler.postDelayed({
+            if (mine != generation) return@postDelayed
+            webView.evaluateJavascript(ComposerDriver.pressScript(adapter, orEnter = triesLeft <= 1)) { raw ->
+                if (mine != generation) return@evaluateJavascript
+                if (parse(raw)?.optBoolean("ok") == true || triesLeft <= 1) {
+                    waitForReply(adapter, webView, before, mine, startedAt = System.currentTimeMillis())
+                } else {
+                    pressSend(adapter, webView, before, mine, triesLeft - 1)
+                }
+            }
+        }, SEND_DELAY_MS)
     }
 
     fun cancel() {
@@ -66,11 +82,10 @@ class RelaySession(
                 val same = changed && text.isNotBlank() && text == lastText
                 val stableFor = if (same) now - stableSince else 0L
                 when {
-                    changed && !busy && same && stableFor >= STABLE_MS -> onReply(adapter.service, text)
+                    changed && !busy && same && stableFor >= STABLE_MS -> onReply(adapter.service, text, false)
                     now - startedAt >= TIMEOUT_MS -> {
-                        val fallback = text.takeIf { changed && it.isNotBlank() }
-                            ?: "No reply yet. ${adapter.blocker}"
-                        onReply(adapter.service, fallback)
+                        if (changed && text.isNotBlank()) onReply(adapter.service, text, false)
+                        else onReply(adapter.service, "No reply yet. ${adapter.blocker}", true)
                     }
                     else -> waitForReply(
                         adapter,
@@ -93,6 +108,8 @@ class RelaySession(
     }
 
     companion object {
+        private const val SEND_DELAY_MS = 300L
+        private const val SEND_TRIES = 6
         private const val POLL_MS = 500L
         private const val STABLE_MS = 1500L
         private const val TIMEOUT_MS = 45_000L

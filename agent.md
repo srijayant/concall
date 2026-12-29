@@ -6,7 +6,7 @@ This is the briefing for anyone changing AI Conference. Read it before editing. 
 
 AI Conference is an Android app for a phone conference with ChatGPT, Gemini, Claude, and Grok, plus the person's own camera. The person talks, or types once, and the AIs answer. There is no backend, no account of our own, and no API key. Each AI is that service's own website, loaded in a WebView on the phone.
 
-The phone this is built for is a OnePlus on OxygenOS. It also has to work on stock Android. Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. The version is in `app/build.gradle.kts`. The current build is **0.1.8** (`versionCode` 9).
+The phone this is built for is a OnePlus on OxygenOS. It also has to work on stock Android. Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. The version is in `app/build.gradle.kts`. The current build is **0.2.0** (`versionCode` 10).
 
 The work lives on pull request **#3**, branch `cursor/seamless-login-f230`, based on `cursor/easier-login-4bab`. `main` is still the initial commit. Do not merge, and do not rewrite history: the retired signing key is still in that history, and rewriting it would not un-publish it.
 
@@ -29,7 +29,7 @@ Phone runs, reported by the person:
 Not confirmed:
 
 - Whether the AIs can hear each other after 0.1.7 turned echo cancellation off. The person said they still could not, on the build before that.
-- Text mode and Turns mode. 0.1.8 has not been run on a phone. The build machine cannot run an Android emulator: there is no `/dev/kvm`, and software emulation boot-looped.
+- The group chat, replies to each other, and taking turns. Neither 0.1.8 nor 0.2.0 has been run on a phone. The build machine cannot run an Android emulator: there is no `/dev/kvm`, and software emulation boot-looped.
 
 Do not treat a passing unit test as a phone result. Site composers, voice buttons, and playback metering have to be checked on a signed-in phone.
 
@@ -47,7 +47,7 @@ These are not bugs to "fix" by working around the platform.
 
 One process. `ConferenceApp` owns one `TileManager`.
 
-On startup the manager adds the camera tile and one web tile each for ChatGPT, Gemini, Claude, and Grok. The cap is six tiles. A web tile's WebView is created once, kept in the manager, and moved between the grid, the full-screen sign-in page, and the pop-out window by `WebViewHost`. Reloading or recreating that WebView drops the session.
+On startup the manager adds the camera tile and one web tile each for ChatGPT, Gemini, Claude, and Grok. The cap is six tiles. A web tile's WebView is created once, kept in the manager, and moved between its place under the screens, a full-screen page, and the pop-out window by `WebViewHost`. Reloading or recreating that WebView drops the session.
 
 All tiles share the default WebView cookie store. One Google sign-in is then visible to every tile. Builds before 0.1.4 used a separate profile per service; those profiles are deleted at startup. Do not bring them back.
 
@@ -57,19 +57,23 @@ A page that calls `window.open` gets a real second WebView, because an account c
 
 `CallGridService` is a foreground service so OxygenOS does not kill a WebView that is listening or playing. `AudioController` keeps the phone in normal audio mode and chooses speaker or earpiece.
 
-## The three modes
+## The screens
 
-The header switches **Grid**, **Text**, and **Turns**. `TileManager.switchMode` is the only place that changes mode.
+`ConferenceScreen` picks one screen at a time. The four WebViews are always attached underneath it, full size (`LivePages`), and every screen is an opaque `Surface` that takes the touches. `TileManager.switchMode` is the only place that changes mode.
 
-**Grid** is the conference. Every web tile may listen while the global mic is open. A tile's own mic icon mutes only that tile. Every tile may speak. `MixingAudioManager` grants each WebView's audio-focus request and does not pass a later loss back, so Chromium does not pause the tile that was already talking.
+**Group chat** (`ChatScreen`, mode `TEXT`) is home. The names at the top are who gets the next message; tapping one leaves it out. A typed message goes through `RelaySession` to each AI's adapter, which finds the composer, types, presses send once the site has enabled it, and reads the assistant message once it stops changing. Locators live in `SiteAdapters`. The shared script is `ComposerDriver`. Driving the signed-in page is the access path. Replies are cut to three lines; `AnswerScreen` shows one in full. A reply that fails is marked `failed`, and tapping it opens that AI's page. Every microphone and speaker is muted in this mode.
 
-**Text** covers the tiles with `RelayScreen`. The four WebViews stay attached behind the thread, full size, so the sessions keep running. A typed message goes through `RelaySession` to the ChatGPT, Gemini, Grok, and Claude adapters. Each adapter finds the composer, types, sends, and reads the assistant message once it stops changing. Locators live in `SiteAdapters`. The shared script is `ComposerDriver`. There is no agent-browser and no MCP in this repo; driving the signed-in page is the access path. In Text mode every tile's microphone and speaker are muted, so a hidden tile does not start talking. A tile still on a login page cannot relay. The thread says so, and the person signs in from Grid.
+**Reply to each other** sends each AI the other answers from the same round, written by `RelayThread.crossTalk`. An AI is never sent its own answer, and failed replies are never passed on.
 
-**Turns** keeps the tiles visible. Only the current speaker's microphone and speaker are on. Default order is ChatGPT, Gemini, Grok, Claude. `TurnOrderSheet` can drag-reorder that list, or move a row with Up and Down, and can shuffle the order at the start of each new round. `SilenceGate` advances only after that tile's playback has been loud enough, for long enough, and then quiet. A tile that has not started speaking is not skipped. **Next** is the fallback when no playback level arrives. The level meter uses `captureStream` on `<audio>` and `<video>`. Voice that plays only through Web Audio may never show a level, and the turn then waits. Starting a site's voice session is a best-effort click on a button whose label mentions voice, talk, or live.
+**Call** (`CallScreen`) has two settings. `EVERYONE` lets every page listen and speak at once. `MixingAudioManager` grants each WebView's audio-focus request and does not pass a later loss back, so Chromium does not pause the page that was already talking. `TURNS` opens only the current speaker's microphone and speaker. The order is ChatGPT, Grok, Claude. Gemini is not in it, because its website has no voice mode and its turn would never end. `TurnOrderSheet` reorders and can shuffle each round. `SilenceGate` advances only after that page's playback has been loud enough, for long enough, and then quiet. **Skip** is the fallback when no playback level arrives. The level meter uses `captureStream` on `<audio>` and `<video>`; voice that plays only through Web Audio may never show a level. Starting a site's voice session is a best-effort click on a button whose label mentions voice, talk, or live. If it misses, tap the name and press the site's own button.
+
+Leaving the call reloads every page that took the microphone. A page left in voice mode keeps listening and hides the box the chat types into.
+
+**An AI's own page** (`PageScreen`) opens from a name in the call, from a full answer, or from a failed reply. It holds the per-AI mute, reload, and pop-out controls.
 
 ## Sign-in
 
-Tap **Sign in** on a tile that is on a login wall. The same WebView moves to a full-screen page. Gemini opens Google's sign-in. The other services open their own login page, which has Continue with Google. After one tile finishes, the app opens the next tile that is still on a login wall, unless the person already backed out of that tile.
+The first run opens on the sign-in list (`PeopleScreen`). Tap **Sign in** on a name that is not signed in. The same WebView moves to a full-screen page. Gemini opens Google's sign-in. The other services open their own login page, which has Continue with Google. After one tile finishes, the app opens the next tile that is still on a login wall, unless the person already backed out of that tile.
 
 `LoginUrls` decides login wall, signed-in app, and a sign-in Google refused. Recompute that on page start, page finish, and history updates. A single-page app can finish login with no page load. If Google shows `/signin/rejected` or an OAuth error, the tile offers the service's email login, or Chrome and the Gemini app for Gemini. A pasted magic link may load only on that service's `signInLinkHosts`.
 
@@ -79,7 +83,7 @@ Flush cookies when sign-in ends and when `MainActivity` pauses. Without the flus
 
 - Grant a page's microphone request. If Android has not granted the mic yet, wait while `MainActivity` asks. Denying the request makes the site say the microphone was not granted.
 - Mute a tile by switching its captured tracks off, and by muting its media elements. Do not mute by denying the request, and do not reload the page to mute.
-- In Grid, leave echo cancellation and noise suppression off, and leave the phone in normal audio mode. Echo cancellation subtracts the speaker from the microphone, and the other tiles are that sound. Communication mode turns echo cancellation back on.
+- Leave echo cancellation and noise suppression off, and leave the phone in normal audio mode. Echo cancellation subtracts the speaker from the microphone, and the other tiles are that sound. Communication mode turns echo cancellation back on.
 - Do not send WebView audio focus back to the platform `AudioManager`. `MixingAudioManager` is compiled against `hidden-stubs/` because the SDK hides `AudioManager(Context)`.
 - On the speaker, an AI can hear the other AIs and itself. That is the conference. Headphones keep the other voices out of the microphone.
 
@@ -128,7 +132,7 @@ When the app binary changes:
 - Do not look for Gemini Live on the Gemini website.
 - Do not add a relay adapter for any site other than ChatGPT, Gemini, Grok, and Claude.
 - In Turns, do not advance just because a tile might have something to say. Wait until the current reply has been heard and then gone quiet.
-- Text mode must keep the hidden WebViews attached and resumed. Detaching them pauses the pages the relay is driving.
+- The group chat must keep the hidden WebViews attached and resumed. Detaching them pauses the pages the relay is driving.
 - File attachments inside tiles are not wired. The download listener is intentionally empty. Do not half-enable either without a real picker and a real save path.
 
 ## Where to edit
@@ -139,8 +143,13 @@ When the app binary changes:
 | Login, signed-in, and refused URL rules | `web/LoginUrls.kt` |
 | User-Agent and client hints | `web/BrowserIdentity.kt` |
 | WebView, account windows, mic script, playback level | `web/TileWebView.kt` |
-| Grid, mode switch, sign-in screen | `ui/ConferenceScreen.kt` |
-| The typed thread | `ui/RelayScreen.kt` |
+| Which screen shows | `ui/ConferenceScreen.kt` |
+| Group chat, full answer | `ui/ChatScreen.kt` |
+| Voice call | `ui/CallScreen.kt` |
+| Sign-in list | `ui/PeopleScreen.kt`, `ui/People.kt` |
+| Sign-in page, an AI's own page | `ui/PageScreens.kt` |
+| Colors, fonts, shared buttons | `ui/Look.kt` |
+| What the AIs are sent about each other | `relay/RelayThread.kt` |
 | Turn order sheet | `ui/TurnOrderSheet.kt` |
 | Open Chrome or the native app | `web/ChromeSignIn.kt`, `ui/MainActivity.kt` |
 | Mic, tile list, sign-in order, paste a link, mode | `tiles/TileManager.kt` |
