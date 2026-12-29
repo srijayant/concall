@@ -39,7 +39,7 @@ object RelayThread {
                 }
                 put(
                     reader,
-                    "We are in a group chat with other AI assistants.\n\n$quoted\n\n" +
+                    "Here is what the others in the group said.\n\n$quoted\n\n" +
                         "Reply to them in a few sentences. Say what you agree with, " +
                         "what you would change, and why.",
                 )

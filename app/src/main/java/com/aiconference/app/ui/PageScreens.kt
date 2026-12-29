@@ -41,7 +41,7 @@ import com.aiconference.app.tiles.Tile
 import com.aiconference.app.tiles.TileManager
 
 @Composable
-private fun PageHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit) {
+fun PageHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

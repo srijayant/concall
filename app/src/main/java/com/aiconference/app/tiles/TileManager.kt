@@ -11,8 +11,10 @@ import androidx.compose.runtime.setValue
 import com.aiconference.app.ConferenceMode
 import com.aiconference.app.popout.PopOutActivity
 import com.aiconference.app.relay.RelayMessage
+import com.aiconference.app.relay.RelayOutcome
 import com.aiconference.app.relay.RelaySession
 import com.aiconference.app.relay.RelayThread
+import com.aiconference.app.relay.RoomNote
 import com.aiconference.app.relay.SiteAdapters
 import com.aiconference.app.turns.SilenceGate
 import com.aiconference.app.turns.TurnOrder
@@ -38,6 +40,8 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         private const val SPEAKING_HOLD_MS = 1200L
         private const val PREFS = "ui"
         private const val PREF_SETUP_DONE = "setup_done"
+        private const val PREF_ROOM_NOTE = "room_note"
+        private const val PREF_BRIEFED = "briefed_"
 
         /** Gemini's website has no voice mode, so a turn given to it would never end. */
         private val VOICES = listOf(AiService.CHATGPT, AiService.GROK, AiService.CLAUDE)
@@ -61,6 +65,10 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     /** The sign-in list. Shown on first run, and again whenever the person asks for it. */
     var showPeople by mutableStateOf(!prefs().getBoolean(PREF_SETUP_DONE, false))
+        private set
+
+    /** What every AI is told before the first message. The person can rewrite it. */
+    var roomNote by mutableStateOf(prefs().getString(PREF_ROOM_NOTE, null) ?: RoomNote.DEFAULT)
         private set
 
     /** The AI whose own page is open full screen. */
@@ -91,9 +99,13 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     private val handler = Handler(Looper.getMainLooper())
     private var nextMessageId = 1L
     private var pendingReplies = 0
+    private var noteInRound = ""
+
+    /** AIs that had the note on a page whose address never gained a chat id. */
+    private val briefedHere = mutableSetOf<AiService>()
     private val relay = RelaySession(
         webViewFor = { service -> tileFor(service)?.let { webViewFor(it) } },
-        onReply = { service, text, failed -> finishRelayReply(service, text, failed) },
+        onDone = { service, outcome -> finishRelayReply(service, outcome) },
     )
     private val pollTurns = object : Runnable {
         override fun run() {
@@ -310,10 +322,28 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         applyOutputState()
     }
 
-    /** Signed in and not switched off, in the order they are listed. */
-    fun recipients(): List<AiService> = AiService.entries.filter { service ->
-        service !in leftOut && tileFor(service)?.let { it.checked && !it.onLoginPage } == true
+    fun saveRoomNote(text: String) {
+        roomNote = text.trim()
+        prefs().edit().putString(PREF_ROOM_NOTE, roomNote).apply()
     }
+
+    /** The note in front of [text], unless this AI's open chat has already had it. */
+    private fun withRoomNote(service: AiService, text: String): String {
+        if (!needsNote(service)) return text
+        return RoomNote.inFront(roomNote, service, AiService.entries.filter { inRoom(it) }, text)
+    }
+
+    private fun needsNote(service: AiService): Boolean {
+        val url = tileFor(service)?.let { webViews[it.id] }?.url
+        val told = prefs().getString(PREF_BRIEFED + service.name, null)
+        return roomNote.isNotBlank() && (told != roomNote || (RoomNote.isFreshChat(url) && service !in briefedHere))
+    }
+
+    private fun inRoom(service: AiService): Boolean =
+        service !in leftOut && tileFor(service)?.let { it.checked && !it.onLoginPage } == true
+
+    /** Signed in and not switched off, in the order they are listed. */
+    fun recipients(): List<AiService> = AiService.entries.filter { inRoom(it) }
 
     fun toggleRecipient(service: AiService) {
         if (!leftOut.remove(service)) leftOut.add(service)
@@ -350,7 +380,8 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
             relayMessages.add(RelayMessage(nextMessageId++, service, "", pending = true))
         }
         pendingReplies = texts.size
-        relay.send(texts)
+        noteInRound = roomNote
+        relay.send(texts.mapValues { (service, text) -> withRoomNote(service, text) })
         return true
     }
 
@@ -385,12 +416,22 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     fun tileFor(service: AiService): Tile? =
         tiles.firstOrNull { it.kind == TileKind.WEB && it.service == service }
 
-    private fun finishRelayReply(service: AiService, text: String, failed: Boolean) {
+    private fun finishRelayReply(service: AiService, outcome: RelayOutcome) {
+        val done = when (outcome) {
+            is RelayOutcome.Answered -> {
+                // Only an answer proves the note arrived.
+                prefs().edit().putString(PREF_BRIEFED + service.name, noteInRound).apply()
+                if (RoomNote.isFreshChat(tileFor(service)?.let { webViews[it.id] }?.url)) briefedHere += service
+                RelayMessage(0, service, outcome.text)
+            }
+            is RelayOutcome.Failed ->
+                RelayMessage(0, service, outcome.reason, failed = true, details = outcome.details)
+        }
         val index = relayMessages.indexOfLast { it.from == service && it.pending }
         if (index >= 0) {
-            relayMessages[index] = relayMessages[index].copy(text = text, pending = false, failed = failed)
+            relayMessages[index] = done.copy(id = relayMessages[index].id)
         } else {
-            relayMessages.add(RelayMessage(nextMessageId++, service, text, failed = failed))
+            relayMessages.add(done.copy(id = nextMessageId++))
         }
         pendingReplies -= 1
         if (pendingReplies <= 0) relayBusy = false
@@ -485,6 +526,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         val tile = tileById(tileId) ?: return
         val service = tile.service ?: return
         tile.checked = true
+        briefedHere -= service
         val wv = webViews[tileId] ?: return
         // Re-assert per-tile state after navigation resets the page's JS world.
         TileWebViewFactory.setMicEnabled(wv, service, micOpen && !tile.micMuted && micAllowed(service))

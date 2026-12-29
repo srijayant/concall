@@ -1,0 +1,39 @@
+package com.aiconference.app.relay
+
+import com.aiconference.app.tiles.AiService
+
+/** Tells each AI where it is before the first message, so it answers as one voice in a group. */
+object RoomNote {
+    const val YOU = "{you}"
+    const val OTHERS = "{others}"
+
+    val DEFAULT = """
+        You are $YOU, and you are on a friendly group call. It is me, you, and $OTHERS.
+
+        How it works:
+        - My messages go to all of you at the same time.
+        - You can't see what the others say unless I pass it on. When I do, their names are on it.
+
+        How to be on this call:
+        - Talk like a friend in a group discussion, not like a report. Keep it short unless I ask for more.
+        - Say what you really think. If you disagree with someone, use their name and say why.
+        - Speak only for yourself. Don't answer for the others or guess what they said.
+    """.trimIndent()
+
+    /** [note] with the names filled in, then [message], as one message. */
+    fun inFront(note: String, reader: AiService, room: List<AiService>, message: String): String {
+        val others = room.filter { it != reader }.map { it.label }
+        val names = when (others.size) {
+            0 -> "no one else yet"
+            1 -> others[0]
+            else -> others.dropLast(1).joinToString(", ") + " and " + others.last()
+        }
+        return note.replace(YOU, reader.label).replace(OTHERS, names) + "\n\nMy first message:\n" + message
+    }
+
+    /** A chat with no id in its address has nothing in it yet, so it has not had the note. */
+    fun isFreshChat(url: String?): Boolean {
+        val path = url.orEmpty().substringBefore('?').substringBefore('#').substringAfter("://").substringAfter('/', "")
+        return path.trim('/').substringAfterLast('/') in setOf("", "new", "app")
+    }
+}

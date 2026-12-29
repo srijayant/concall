@@ -17,16 +17,4 @@ object JsStrings {
         }
         append('"')
     }
-
-    /** evaluateJavascript wraps a returned string in JSON quotes. */
-    fun unquoteEvaluateResult(raw: String?): String {
-        if (raw.isNullOrBlank() || raw == "null") return ""
-        if (raw.length >= 2 && raw.first() == '"' && raw.last() == '"') {
-            return raw.substring(1, raw.length - 1)
-                .replace("\\\"", "\"")
-                .replace("\\\\", "\\")
-                .replace("\\n", "\n")
-        }
-        return raw
-    }
 }

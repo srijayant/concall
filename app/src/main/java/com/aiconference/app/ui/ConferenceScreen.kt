@@ -46,6 +46,7 @@ fun ConferenceScreen(
     // Kept here so a half-written message survives reading an answer or taking a call.
     val draft = rememberSaveable { mutableStateOf("") }
     var reading by remember { mutableStateOf<RelayMessage?>(null) }
+    var editingNote by rememberSaveable { mutableStateOf(false) }
     val signingIn = manager.tiles.firstOrNull { it.signingIn && it.kind == TileKind.WEB }
     val inFront = signingIn ?: manager.openPage
 
@@ -74,6 +75,17 @@ fun ConferenceScreen(
                 onSignIn = { service -> manager.tileFor(service)?.let { manager.beginSignIn(it) } },
                 onStart = { manager.finishPeople() },
             )
+            editingNote -> {
+                BackHandler { editingNote = false }
+                RoomNoteScreen(
+                    saved = manager.roomNote,
+                    onBack = { editingNote = false },
+                    onSave = {
+                        manager.saveRoomNote(it)
+                        editingNote = false
+                    },
+                )
+            }
             message?.from != null -> {
                 BackHandler { reading = null }
                 AnswerScreen(
@@ -97,8 +109,8 @@ fun ConferenceScreen(
                 onTogglePerson = { manager.toggleRecipient(it) },
                 onPeople = { manager.openPeople() },
                 onCall = { manager.switchMode(ConferenceMode.TURNS) },
+                onNote = { editingNote = true },
                 onRead = { reading = it },
-                onOpenPage = { manager.openPageOf(it) },
                 onLetThemReply = { manager.letThemReply(it) },
             )
         }

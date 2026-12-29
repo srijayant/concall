@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,9 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,8 +64,8 @@ fun ChatScreen(
     onTogglePerson: (AiService) -> Unit,
     onPeople: () -> Unit,
     onCall: () -> Unit,
+    onNote: () -> Unit,
     onRead: (RelayMessage) -> Unit,
-    onOpenPage: (AiService) -> Unit,
     onLetThemReply: (Long) -> Unit,
 ) {
     Screen(background = Look.Paper, content = Look.Ink) {
@@ -71,6 +74,7 @@ fun ChatScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("AI Con Call", style = Look.heading(24.sp), modifier = Modifier.weight(1f))
+            RoundButton(Icons.Filled.EditNote, "Edit the group note", onNote)
             Pill("Call", onCall, fill = Look.Ink, ink = Color.White, icon = Icons.Filled.Call)
         }
         Row(
@@ -91,7 +95,7 @@ fun ChatScreen(
             if (messages.isEmpty()) {
                 EmptyChat(people, onPeople)
             } else {
-                Thread(people, messages, busy, onRead, onOpenPage, onLetThemReply)
+                Thread(people, messages, busy, onRead, onLetThemReply)
             }
         }
         Composer(
@@ -160,7 +164,6 @@ private fun Thread(
     messages: List<RelayMessage>,
     busy: Boolean,
     onRead: (RelayMessage) -> Unit,
-    onOpenPage: (AiService) -> Unit,
     onLetThemReply: (Long) -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -189,8 +192,8 @@ private fun Thread(
                         modifier = Modifier.padding(start = 10.dp),
                     )
                 }
-                message.failed -> Reply(from, "Open page", "No answer came back. Open ${from.label} to see why.") {
-                    onOpenPage(from)
+                message.failed -> Reply(from, "See why", message.text) {
+                    onRead(message)
                 }
                 else -> Reply(from, "Read all", message.text) { onRead(message) }
             }
@@ -293,7 +296,7 @@ fun AnswerScreen(
                     Text(
                         when {
                             shown == null || shown.pending -> "${who.label} is still writing…"
-                            shown.failed -> "No answer came back. Open ${who.label} to see why."
+                            shown.failed -> shown.text
                             else -> shown.text
                         },
                         fontSize = 18.sp,
@@ -301,6 +304,10 @@ fun AnswerScreen(
                     )
                 }
                 Pill("Open ${who.label}’s own page", { onOpenPage(who) })
+                if (shown?.details?.isNotEmpty() == true) {
+                    val clipboard = LocalClipboardManager.current
+                    Pill("Copy details for a fix", { clipboard.setText(AnnotatedString(shown.details)) })
+                }
             }
         }
         if (shown != null && !shown.pending && !shown.failed) {

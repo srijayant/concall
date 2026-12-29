@@ -15,8 +15,10 @@ data class SiteAdapter(
     val composers: List<String>,
     val sendButtons: List<String>,
     val assistantMessages: List<String>,
+    val userMessages: List<String>,
     /** Visible while the site is still writing. Empty means "use text stability only". */
     val busySignals: List<String>,
+    /** What is likely to be in the way, for whoever is fixing the locators. */
     val blocker: String,
 )
 
@@ -24,19 +26,27 @@ object SiteAdapters {
     val chatgpt = SiteAdapter(
         service = AiService.CHATGPT,
         composers = listOf(
+            // The phone page has its own plain text box. The desktop editor is #prompt-textarea.
+            "textarea[data-mobile-composer-prompt]",
+            "div#prompt-textarea[contenteditable='true']",
+            "[data-composer-markdown][contenteditable='true']",
             "#prompt-textarea",
-            "div[contenteditable='true']#prompt-textarea",
-            "textarea[name='prompt-textarea']",
-            "div[contenteditable='true'][data-placeholder]",
         ),
         sendButtons = listOf(
+            "button[data-composer-submit]",
             "button[data-testid='send-button']",
             "button[aria-label='Send prompt']",
             "button[aria-label='Send message']",
         ),
         assistantMessages = listOf(
             "[data-message-author-role='assistant']",
-            "[data-testid='conversation-turn'] [data-message-author-role='assistant']",
+            "[data-conversation-role='assistant']",
+            "[data-chatgpt-selection-message-id]",
+        ),
+        userMessages = listOf(
+            "[data-message-author-role='user']",
+            "[data-user-message-bubble]",
+            "[data-conversation-role='user']",
         ),
         busySignals = listOf(
             "button[aria-label='Stop generating']",
@@ -63,6 +73,7 @@ object SiteAdapters {
             ".model-response-text",
             "model-response",
         ),
+        userMessages = listOf("user-query"),
         busySignals = listOf(
             "button[aria-label='Stop response']",
             ".stop-icon",
@@ -73,25 +84,27 @@ object SiteAdapters {
     val grok = SiteAdapter(
         service = AiService.GROK,
         composers = listOf(
+            "div.ProseMirror[contenteditable='true']",
             "textarea[aria-label]",
             "div[contenteditable='true']",
             "textarea",
         ),
         sendButtons = listOf(
+            "button[data-testid='chat-submit']",
             "button[aria-label='Submit']",
             "button[type='submit']",
             "button[aria-label='Send']",
         ),
         assistantMessages = listOf(
-            "[data-testid='message']",
-            ".message-bubble",
-            "article",
+            "[data-testid='assistant-message']",
+            ".response-content-markdown",
         ),
+        userMessages = listOf("[data-testid='user-message']"),
         busySignals = listOf(
-            "button[aria-label='Stop']",
+            "button[aria-label='Stop model response']",
             "button[aria-label='Stop generating']",
         ),
-        blocker = "Grok's page markup is not stable, and the adapter may pick up the wrong message block until the locators are checked on a signed-in phone.",
+        blocker = "Grok renames its message blocks. A Cloudflare check can also cover the page.",
     )
 
     val claude = SiteAdapter(
@@ -107,10 +120,11 @@ object SiteAdapters {
             "button[type='submit']",
         ),
         assistantMessages = listOf(
-            "[data-testid='assistant-message']",
-            ".font-claude-response",
             "[data-is-streaming]",
+            ".font-claude-response",
+            "[data-testid='assistant-message']",
         ),
+        userMessages = listOf("[data-testid='user-message']"),
         busySignals = listOf(
             "button[aria-label='Stop response']",
             "[data-is-streaming='true']",

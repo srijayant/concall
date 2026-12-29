@@ -79,9 +79,15 @@ Opening every mic was not enough. On the phone the person could hear every tile 
 
 The first relay typed and looked for the send button in one script. ChatGPT shows that button only after it has noticed the text, so there was nothing to press. The driver now types, then tries the button every 300 ms, and falls back to the Enter key. This follows from how the script ran, not from a phone run.
 
-## Text relay and turns are not phone-tested
+## What the first phone run of the text relay showed
 
-0.1.8 added Text mode and Turns mode. Neither has been run on a phone. A site redesign can hide the composer, and voice that plays only through Web Audio may never produce a playback level. Until a signed-in phone run says otherwise, treat the adapter locators and the silence gate as unproven.
+0.2.1, 29 December 2026. All four sign-ins worked and Gemini's answer was read. ChatGPT's page stayed empty: the message was never typed or sent. Grok answered, but the answer was not read. Claude's answer began with a heading meant only for screen readers.
+
+0.2.2 answers each of these. The driver takes only visible elements, because ChatGPT's page can hold a hidden decoy text box. It checks that the box holds the text before pressing send and tries another way of typing if not. It reads a message without hidden headings and buttons, and it falls back to what the page looks like when a locator misses. The new locators come from public code, and the driver was tested on mock pages, not on the live sites.
+
+## Voice turns are not phone-tested
+
+0.1.8 added Turns mode. It has not been run on a phone. A site redesign can hide the composer, and voice that plays only through Web Audio may never produce a playback level. Until a signed-in phone run says otherwise, treat the adapter locators and the silence gate as unproven.
 
 Enforcing the old rule by denying the page's microphone request failed on the phone. Nobody tapped the tile's voice icon first; they pressed the mic button in ChatGPT and Claude, the request was denied, and the sites said "microphone access wasn't granted". The request is granted. Denying it is still the wrong way to mute a tile.
 

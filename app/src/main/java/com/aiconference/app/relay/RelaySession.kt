@@ -5,55 +5,40 @@ import android.os.Looper
 import android.webkit.WebView
 import com.aiconference.app.tiles.AiService
 import org.json.JSONObject
+import org.json.JSONTokener
+
+/** How one AI's part of a round ended. */
+sealed interface RelayOutcome {
+    data class Answered(val text: String) : RelayOutcome
+
+    /** [reason] is for the person. [details] describes the page, for fixing a locator. */
+    data class Failed(val reason: String, val details: String = "") : RelayOutcome
+}
 
 /**
- * Types a message into each AI's WebView and waits until that
- * site's assistant reply stops changing. The tiles do the talking; this
- * class only drives them and reports the text back.
+ * Types a message into each AI's WebView, checks that it went, and waits until
+ * that site's answer stops changing. The pages do the talking; this class only
+ * drives them and reports the text back.
  */
 class RelaySession(
     private val webViewFor: (AiService) -> WebView?,
-    private val onReply: (service: AiService, text: String, failed: Boolean) -> Unit,
+    private val onDone: (service: AiService, outcome: RelayOutcome) -> Unit,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var generation = 0
 
-    /** Sends each AI its own text. In an ordinary round every text is the same. */
+    /** Sends each AI its own text. */
     fun send(texts: Map<AiService, String>) {
         generation += 1
-        val mine = generation
+        val round = generation
         texts.forEach { (service, text) ->
-            val adapter = SiteAdapters.forService(service)
             val webView = webViewFor(service)
             if (webView == null) {
-                onReply(service, adapter.blocker, true)
-                return@forEach
-            }
-            webView.evaluateJavascript(ComposerDriver.typeScript(adapter, text)) { raw ->
-                if (mine != generation) return@evaluateJavascript
-                val typed = parse(raw)
-                if (typed == null || !typed.optBoolean("ok")) {
-                    val error = typed?.optString("error").orEmpty().ifBlank { "composer not found" }
-                    onReply(service, "$error. ${adapter.blocker}", true)
-                } else {
-                    pressSend(adapter, webView, typed.optString("before"), mine, triesLeft = SEND_TRIES)
-                }
+                onDone(service, RelayOutcome.Failed("${service.label}’s page isn’t open."))
+            } else {
+                Delivery(SiteAdapters.forService(service), webView, text, round).start()
             }
         }
-    }
-
-    private fun pressSend(adapter: SiteAdapter, webView: WebView, before: String, mine: Int, triesLeft: Int) {
-        handler.postDelayed({
-            if (mine != generation) return@postDelayed
-            webView.evaluateJavascript(ComposerDriver.pressScript(adapter, orEnter = triesLeft <= 1)) { raw ->
-                if (mine != generation) return@evaluateJavascript
-                if (parse(raw)?.optBoolean("ok") == true || triesLeft <= 1) {
-                    waitForReply(adapter, webView, before, mine, startedAt = System.currentTimeMillis())
-                } else {
-                    pressSend(adapter, webView, before, mine, triesLeft - 1)
-                }
-            }
-        }, SEND_DELAY_MS)
     }
 
     fun cancel() {
@@ -61,57 +46,122 @@ class RelaySession(
         handler.removeCallbacksAndMessages(null)
     }
 
-    private fun waitForReply(
-        adapter: SiteAdapter,
-        webView: WebView,
-        before: String,
-        mine: Int,
-        startedAt: Long,
-        lastText: String = "",
-        stableSince: Long = 0L,
+    private inner class Delivery(
+        private val adapter: SiteAdapter,
+        private val webView: WebView,
+        private val text: String,
+        private val round: Int,
     ) {
-        handler.postDelayed({
-            if (mine != generation) return@postDelayed
-            webView.evaluateJavascript(ComposerDriver.probeScript(adapter, before)) { raw ->
-                if (mine != generation) return@evaluateJavascript
-                val probe = parse(raw)
-                val text = probe?.optString("text").orEmpty()
-                val busy = probe?.optBoolean("busy") == true
-                val changed = probe?.optBoolean("changed") == true
-                val now = System.currentTimeMillis()
-                val same = changed && text.isNotBlank() && text == lastText
-                val stableFor = if (same) now - stableSince else 0L
+        private val name = adapter.service.label
+        private val ways = ComposerDriver.waysFor(text)
+        private var way = 0
+        private var before = """{"n":0,"text":"","mine":0}"""
+        private var pressed = false
+        private var steps = 0
+
+        private var startedAt = 0L
+        private var lastText = ""
+        private var lastChangeAt = 0L
+
+        fun start() = run(ComposerDriver.beforeScript(adapter, text)) { result ->
+            result?.let { before = it.toString() }
+            type()
+        }
+
+        private fun type(): Unit = run(ComposerDriver.typeScript(adapter, text, ways[way])) { later(TYPE_MS) { press() } }
+
+        private fun press() {
+            steps += 1
+            run(ComposerDriver.pressScript(adapter, text, orEnter = steps % 4 == 0)) { result ->
+                val state = result?.optString("state").orEmpty()
                 when {
-                    changed && !busy && same && stableFor >= STABLE_MS -> onReply(adapter.service, text, false)
-                    now - startedAt >= TIMEOUT_MS -> {
-                        if (changed && text.isNotBlank()) onReply(adapter.service, text, false)
-                        else onReply(adapter.service, "No reply yet. ${adapter.blocker}", true)
+                    state == "pressed" -> {
+                        pressed = true
+                        // Give the site time to take it before looking again.
+                        later(PRESS_MS) { confirm() }
                     }
-                    else -> waitForReply(
-                        adapter,
-                        webView,
-                        before,
-                        mine,
-                        startedAt,
-                        lastText = if (changed) text else lastText,
-                        stableSince = if (same) stableSince else now,
+                    // It was there, send was pressed, and now it is gone.
+                    pressed && state != "held" -> waitForAnswer()
+                    steps >= MAX_STEPS -> fail(
+                        when (state) {
+                            "none" -> "I couldn’t find where to type on $name’s page."
+                            "empty" -> "$name’s page didn’t take the message."
+                            else -> "I couldn’t press send on $name’s page."
+                        },
                     )
+                    state == "empty" && way < ways.lastIndex -> {
+                        way += 1
+                        type()
+                    }
+                    state == "empty" || state == "none" -> later(TYPE_MS) { type() }
+                    else -> later(TYPE_MS) { press() }
                 }
             }
-        }, POLL_MS)
+        }
+
+        /** Presses again only if the message is plainly still sitting in the box. */
+        private fun confirm(): Unit = run(ComposerDriver.probeScript(adapter, text, before)) { result ->
+            when {
+                result?.optBoolean("sent") != false || result.optBoolean("busy") -> waitForAnswer()
+                steps >= MAX_STEPS -> fail("I couldn’t press send on $name’s page.")
+                else -> press()
+            }
+        }
+
+        private fun waitForAnswer() {
+            startedAt = System.currentTimeMillis()
+            lastChangeAt = startedAt
+            poll()
+        }
+
+        private fun poll(): Unit = later(POLL_MS) {
+            run(ComposerDriver.probeScript(adapter, text, before)) { result ->
+                val now = System.currentTimeMillis()
+                val answer = if (result?.optBoolean("changed") == true) result.optString("text") else ""
+                val busy = result?.optBoolean("busy") == true
+                if (answer != lastText) {
+                    lastText = answer
+                    lastChangeAt = now
+                }
+                val quiet = now - lastChangeAt
+                val outOfTime = now - startedAt >= MAX_WAIT_MS || (!busy && quiet >= GIVE_UP_MS)
+                when {
+                    answer.isNotBlank() && !busy && quiet >= STABLE_MS -> finish(RelayOutcome.Answered(answer))
+                    outOfTime && answer.isNotBlank() -> finish(RelayOutcome.Answered(answer))
+                    outOfTime -> fail("$name got the message, but I couldn’t read an answer.")
+                    else -> poll()
+                }
+            }
+        }
+
+        private fun fail(reason: String) = run(ComposerDriver.describeScript(adapter)) { result ->
+            finish(RelayOutcome.Failed(reason, "$name: $reason\n${result?.toString(1).orEmpty()}"))
+        }
+
+        private fun finish(outcome: RelayOutcome) = onDone(adapter.service, outcome)
+
+        private fun later(ms: Long, block: () -> Unit) {
+            handler.postDelayed({ if (round == generation) block() }, ms)
+        }
+
+        private fun run(script: String, then: (JSONObject?) -> Unit) {
+            webView.evaluateJavascript(script) { raw -> if (round == generation) then(parse(raw)) }
+        }
     }
 
-    private fun parse(raw: String?): JSONObject? {
-        val text = JsStrings.unquoteEvaluateResult(raw)
-        if (text.isBlank()) return null
-        return runCatching { JSONObject(text) }.getOrNull()
-    }
+    /** evaluateJavascript wraps the string the script returns in quotes of its own. */
+    private fun parse(raw: String?): JSONObject? = runCatching {
+        JSONObject(JSONTokener(raw.orEmpty()).nextValue() as String)
+    }.getOrNull()
 
     companion object {
-        private const val SEND_DELAY_MS = 300L
-        private const val SEND_TRIES = 6
+        private const val TYPE_MS = 350L
+        private const val PRESS_MS = 900L
+        private const val MAX_STEPS = 12
         private const val POLL_MS = 500L
         private const val STABLE_MS = 1500L
-        private const val TIMEOUT_MS = 45_000L
+        /** Nothing new and no sign of writing for this long means there is nothing to wait for. */
+        private const val GIVE_UP_MS = 45_000L
+        private const val MAX_WAIT_MS = 300_000L
     }
 }
