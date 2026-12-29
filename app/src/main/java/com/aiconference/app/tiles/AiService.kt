@@ -31,7 +31,7 @@ enum class AiService(
     CHATGPT(
         label = "ChatGPT",
         url = "https://chatgpt.com/",
-        accent = Color(0xFF74AA9C),
+        accent = Color(0xFF0B7058),
         nativePackages = listOf("com.openai.chatgpt"),
         signInUrl = "https://chatgpt.com/auth/login",
         emailLoginUrl = "https://chatgpt.com/auth/login",
@@ -41,7 +41,7 @@ enum class AiService(
     GEMINI(
         label = "Gemini",
         url = "https://gemini.google.com/app",
-        accent = Color(0xFF4F8EF7),
+        accent = Color(0xFF2456C4),
         nativePackages = listOf("com.google.android.apps.bard"),
         signInUrl = "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fapp",
         emailLoginUrl = null,
@@ -51,7 +51,7 @@ enum class AiService(
     CLAUDE(
         label = "Claude",
         url = "https://claude.ai/new",
-        accent = Color(0xFFD97757),
+        accent = Color(0xFFA8481F),
         nativePackages = listOf("com.anthropic.claude"),
         signInUrl = "https://claude.ai/login",
         emailLoginUrl = "https://claude.ai/login",
@@ -61,7 +61,7 @@ enum class AiService(
     GROK(
         label = "Grok",
         url = "https://grok.com/",
-        accent = Color(0xFFBBBBBB),
+        accent = Color(0xFF3B424C),
         nativePackages = listOf("ai.x.grok"),
         signInUrl = "https://accounts.x.ai/sign-in?redirect=grok-com",
         emailLoginUrl = "https://accounts.x.ai/sign-in?redirect=grok-com",

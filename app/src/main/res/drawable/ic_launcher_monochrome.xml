@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- The same shape in one color, for themed home screens -->
+    <path android:fillColor="#FFFFFF" android:pathData="M41,29.5H41A11.5,11.5 0 0 1 52.5,41V50A2.5,2.5 0 0 1 50,52.5H41A11.5,11.5 0 0 1 29.5,41V41A11.5,11.5 0 0 1 41,29.5Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M67,29.5H67A11.5,11.5 0 0 1 78.5,41V41A11.5,11.5 0 0 1 67,52.5H58A2.5,2.5 0 0 1 55.5,50V41A11.5,11.5 0 0 1 67,29.5Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M41,55.5H50A2.5,2.5 0 0 1 52.5,58V67A11.5,11.5 0 0 1 41,78.5H41A11.5,11.5 0 0 1 29.5,67V67A11.5,11.5 0 0 1 41,55.5Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M58,55.5H67A11.5,11.5 0 0 1 78.5,67V67A11.5,11.5 0 0 1 67,78.5H67A11.5,11.5 0 0 1 55.5,67V58A2.5,2.5 0 0 1 58,55.5Z" />
+</vector>

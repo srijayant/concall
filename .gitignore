@@ -21,3 +21,4 @@ signing.properties
 dist/
 *.apk
 *.aab
+.kotlin/

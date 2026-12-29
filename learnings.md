@@ -75,9 +75,27 @@ The single-mic rule also meant the AIs could not hear each other. Every tile may
 
 Opening every mic was not enough. On the phone the person could hear every tile and talk to every tile, and the tiles still could not hear each other. Voice capture turns on echo cancellation, which subtracts whatever the speaker is playing from the microphone. The other AIs are exactly that sound. The tile's `getUserMedia` wrapper now asks for `echoCancellation: false` and `noiseSuppression: false`. `AudioController` stays in normal mode, because communication mode turns echo cancellation back on. Headphones make this worse, not better: they keep the other voices out of the microphone. Whether the AIs hear each other after that change has not been confirmed on the phone.
 
-## Text relay and turns are not phone-tested
+## Pressing send in the same script as typing misses the button
 
-0.1.8 added Text mode and Turns mode. Neither has been run on a phone. A site redesign can hide the composer, and voice that plays only through Web Audio may never produce a playback level. Until a signed-in phone run says otherwise, treat the adapter locators and the silence gate as unproven.
+The first relay typed and looked for the send button in one script. ChatGPT shows that button only after it has noticed the text, so there was nothing to press. The driver now types, then tries the button every 300 ms, and falls back to the Enter key. This follows from how the script ran, not from a phone run.
+
+## What the first phone run of the text relay showed
+
+0.2.1, 29 December 2026. All four sign-ins worked and Gemini's answer was read. ChatGPT's page stayed empty: the message was never typed or sent. Grok answered, but the answer was not read. Claude's answer began with a heading meant only for screen readers.
+
+0.2.2 answers each of these. The driver takes only visible elements, because ChatGPT's page can hold a hidden decoy text box. It checks that the box holds the text before pressing send and tries another way of typing if not. It reads a message without hidden headings and buttons, and it falls back to what the page looks like when a locator misses. The new locators come from public code, and the driver was tested on mock pages, not on the live sites.
+
+## Grok only keeps nearby messages in the page
+
+0.2.3 on the phone: ChatGPT, Gemini and Claude answered and replied to each other. Grok got each message, but its answer was still not read. Public notes from people who inspected grok.com in December 2026 say it draws the chat as a recycled list, with only the rows near the visible part present. A long message on a phone screen pushes the answer out of that part, so there was nothing to find. 0.2.4 scrolls to the end before each read, orders messages by position, and compares message ids, because two answers can have the same words. The old driver fails and the new one passes on a mock page built that way. This is not confirmed on the live site.
+
+## A hidden label can look like the answer
+
+0.2.5 on the phone: ChatGPT's bubble said only "ChatGPT said:", or stayed on "is writing" after the page had finished. The locator `[data-conversation-role='assistant']` matches a hidden heading, not the reply. 0.2.4 had also added a fallback that read hidden text, which turned that heading into an answer. 0.2.6 uses the reply bodies of the page versions reported in December 2026, never that heading, and waits longer for the text to settle when the page gave no sign of writing. Claude's line about what it is thinking was read as part of its answer and is now skipped. Tested on mock pages only.
+
+## Voice turns are not phone-tested
+
+0.1.8 added Turns mode. It has not been run on a phone. A site redesign can hide the composer, and voice that plays only through Web Audio may never produce a playback level. Until a signed-in phone run says otherwise, treat the adapter locators and the silence gate as unproven.
 
 Enforcing the old rule by denying the page's microphone request failed on the phone. Nobody tapped the tile's voice icon first; they pressed the mic button in ChatGPT and Claude, the request was denied, and the sites said "microphone access wasn't granted". The request is granted. Denying it is still the wrong way to mute a tile.
 

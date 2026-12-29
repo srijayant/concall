@@ -1,14 +1,15 @@
 # Architecture
 
-One Android process. One grid. No server.
+One Android process. No server.
 
 ```
 MainActivity
-  ConferenceScreen          Compose UI: grid, text thread, turns, sign-in, add sheet
+  ConferenceScreen          picks the screen; the live pages stay attached under it
   TileManager               tile list, WebView pool, mode, which mic is live
     TileWebViewFactory      one WebView per AI tile
     CameraTile              CameraX preview, not a WebView
-    RelaySession            types one message into each hidden tile and reads the reply
+    RelaySession            types a message into each covered page and reads the reply
+    RelayThread             what each AI is sent about the others' answers
     TurnOrder, SilenceGate  who speaks, and when that reply has gone quiet
   AudioController           speaker vs earpiece for the mixed output
   CallGridService           foreground service so OxygenOS does not kill the call
@@ -18,7 +19,7 @@ MainActivity
 
 Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. Version is in `app/build.gradle.kts`.
 
-## Grid
+## Tiles
 
 `ConferenceApp` creates one `TileManager` for the process. On startup the manager adds the camera tile and one web tile per `AiService` entry: ChatGPT, Gemini, Claude, Grok. The cap is six tiles (`TileManager.MAX_TILES`).
 
@@ -26,7 +27,7 @@ A tile is either `WEB` or `CAMERA`. Web tiles never hold a second WebView. `Tile
 
 `WebViewHost` moves that view between parents. The view was built with a `MutableContextWrapper`, so the base context swaps to the current activity and back to the application when detached. That is what lets a Claude or ChatGPT session keep its scroll position and voice chat when it pops out.
 
-`PopOutActivity` is a separate task (`documentLaunchMode=always`, its own affinity). Stock OxygenOS shows one flexible window, so opening a second pop-out finishes the first. The grid cell then shows "bring back".
+`PopOutActivity` is a separate task (`documentLaunchMode=always`, its own affinity). Stock OxygenOS shows one flexible window, so opening a second pop-out finishes the first. Its page screen then shows "Tap to bring back".
 
 Native ChatGPT / Gemini / Claude / Grok apps are launched beside the grid, never inside it. `FreeformLauncher` asks for freeform bounds and `LAUNCH_ADJACENT`. OxygenOS usually opens them full screen anyway. The user turns that into a floating window from Recents.
 
@@ -44,7 +45,7 @@ Navigation stays in the tile. `http`/`https` load normally. `intent:` and `andro
 
 `LoginUrls` decides three things from a URL: login wall, signed-in app, and a sign-in Google refused. Google, Apple, and Microsoft account pages count as a login wall for every service. Gemini counts as one until the cookie store holds a Google session, since Gemini opens signed out rather than redirecting.
 
-The grid shows **Sign in** on a login wall. That reparents the same WebView into a full-screen page and, unless a login page is already showing, loads `AiService.signInUrl`: the service's login page, or Google's for Gemini. An account window opened from the grid switches to the full-screen page by itself.
+The sign-in list shows **Sign in** for a page on a login wall. That reparents the same WebView into a full-screen page and, unless a login page is already showing, loads `AiService.signInUrl`: the service's login page, or Google's for Gemini. An account window switches to the full-screen page by itself.
 
 The state is recomputed on page start, page finish, and history updates. The last one matters: a single-page app can finish a login with a client-side route change and no page load. After a login wall has been seen, a signed-in URL ends the sign-in. The return is posted, not done inside the callback. `TileManager.onSignedIn` then reloads a Gemini tile that was waiting for Google and opens the next tile still on a login wall, skipping tiles the person already backed out of.
 
@@ -62,11 +63,11 @@ Every web tile may capture while the global mic is open. An injected script wrap
 
 `CallGridService` is a foreground service of type camera, microphone, and media playback, limited to the permissions actually granted. It exists because OxygenOS kills a background WebView that is playing or listening. The notification brings `MainActivity` back.
 
-Camera preview is CameraX in `CameraTile`, front camera by default. It is a participant tile, not the AI's camera.
+Camera preview is CameraX in `CameraTile`, off until **Show me** is tapped in the call, front camera by default. Tapping it flips the lens. The AIs do not see it.
 
-## Modes
+## Screens
 
-The header switches **Grid**, **Text**, and **Turns**. Grid is the tile conference. Text covers the tiles with one thread: `RelaySession` drives the ChatGPT, Gemini, Grok, and Claude WebViews through `SiteAdapters` and `ComposerDriver`, then tags each reply. The WebViews stay attached behind the thread so the sessions keep running. Turns leaves the tiles visible. Only the current speaker's microphone and speaker are on. `SilenceGate` advances only after that tile's playback has been heard and then quiet. **Next** is the fallback when no level arrives. The order sheet can drag-reorder the four speakers, and random mode reshuffles each new round.
+One screen shows at a time: the group chat (home), a full answer, the call, the sign-in list, or one AI's own page. The four WebViews stay attached behind it so the sessions keep running. [agent.md](agent.md), "The screens", says what each one does.
 
 ## What is not here
 
