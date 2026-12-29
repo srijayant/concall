@@ -22,13 +22,20 @@ object RoomNote {
 
     /** [note] with the names filled in, then [message], as one message. */
     fun inFront(note: String, reader: AiService, room: List<AiService>, message: String): String {
+        return note.replace(YOU, reader.label).replace(OTHERS, names(reader, room)) + "\n\nMy first message:\n" + message
+    }
+
+    /** Someone joined or left since [reader] was last told who is here. */
+    fun roomChanged(reader: AiService, room: List<AiService>, message: String): String =
+        "(Who is on the call now: me, you, and ${names(reader, room)}.)\n\n$message"
+
+    private fun names(reader: AiService, room: List<AiService>): String {
         val others = room.filter { it != reader }.map { it.label }
-        val names = when (others.size) {
-            0 -> "no one else yet"
+        return when (others.size) {
+            0 -> "no one else"
             1 -> others[0]
             else -> others.dropLast(1).joinToString(", ") + " and " + others.last()
         }
-        return note.replace(YOU, reader.label).replace(OTHERS, names) + "\n\nMy first message:\n" + message
     }
 
     /** A chat with no id in its address has nothing in it yet, so it has not had the note. */

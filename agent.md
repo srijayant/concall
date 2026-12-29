@@ -6,7 +6,7 @@ This is the briefing for anyone changing AI Conference. Read it before editing. 
 
 AI Conference is an Android app for a phone conference with ChatGPT, Gemini, Claude, and Grok, plus the person's own camera. The person talks, or types once, and the AIs answer. There is no backend, no account of our own, and no API key. Each AI is that service's own website, loaded in a WebView on the phone.
 
-The phone this is built for is a OnePlus on OxygenOS. It also has to work on stock Android. Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. The version is in `app/build.gradle.kts`. The current build is **0.2.3** (`versionCode` 13).
+The phone this is built for is a OnePlus on OxygenOS. It also has to work on stock Android. Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. The version is in `app/build.gradle.kts`. The current build is **0.2.4** (`versionCode` 14).
 
 The work lives on pull request **#3**, branch `cursor/seamless-login-f230`, based on `cursor/easier-login-4bab`. `main` is still the initial commit. Do not merge, and do not rewrite history: the retired signing key is still in that history, and rewriting it would not un-publish it.
 
@@ -61,7 +61,7 @@ A page that calls `window.open` gets a real second WebView, because an account c
 
 `ConferenceScreen` picks one screen at a time. The four WebViews are always attached underneath it, full size (`LivePages`), and every screen is an opaque `Surface` that takes the touches. `TileManager.switchMode` is the only place that changes mode.
 
-**Group chat** (`ChatScreen`, mode `TEXT`) is home. The names at the top are who gets the next message; tapping one leaves it out. A typed message goes through `RelaySession` to each AI's adapter, which finds the composer, types, presses send once the site has enabled it, and reads the assistant message once it stops changing. Locators live in `SiteAdapters`. The shared script is `ComposerDriver`. Driving the signed-in page is the access path. Replies are cut to three lines; `AnswerScreen` shows one in full. A reply that fails is marked `failed` and says why; `AnswerScreen` then offers that AI's page and **Copy details for a fix**, which describes the page's structure without conversation text. Every microphone and speaker is muted in this mode.
+**Group chat** (`ChatScreen`, mode `TEXT`) is home. The names at the top are who gets the next message; tapping one takes it out at once: its page is told to stop, its unfinished reply disappears, nobody is passed its answers, and the others are told who is still on the call. A typed message goes through `RelaySession` to each AI's adapter, which finds the composer, types, presses send once the site has enabled it, and reads the assistant message once it stops changing. Locators live in `SiteAdapters`. The shared script is `ComposerDriver`. Driving the signed-in page is the access path. Replies are cut to three lines; `AnswerScreen` shows one in full. A reply that fails is marked `failed` and says why; `AnswerScreen` then offers that AI's page and **Copy details for a fix**, which describes the page's structure without conversation text. Every microphone and speaker is muted in this mode.
 
 **Group note** (`RoomNoteScreen`, `relay/RoomNote.kt`) tells each AI that it is in a group. The person can rewrite it. It goes in front of the first message to each AI, and again when it changes or that site's chat has no id in its address. The thread shows only what the person typed.
 
@@ -95,7 +95,7 @@ These are known, and a redesign of a site can add more.
 
 - **ChatGPT.** The composer id and send button change without notice. A login wall or a voice screen hides the text composer.
 - **Gemini.** The composer is a custom element. The relay is text only, because Live is not on the website.
-- **Grok.** The markup is not stable. The driver falls back to the text that follows the person's own message.
+- **Grok.** The markup is not stable. It keeps only the rows near the visible part of the chat in the page, so the driver scrolls to the end before each read.
 - **Claude.** The adapter talks to whichever model the signed-in chat already has. It does not switch the model to Claude 4. That picker is not a stable control.
 - **Every adapter.** A Cloudflare check on claude.ai or grok.com has to be solved by the person. The reply wait gives up after 45 seconds with nothing new and no sign of writing, or after five minutes.
 

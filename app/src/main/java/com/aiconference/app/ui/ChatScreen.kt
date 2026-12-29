@@ -199,9 +199,9 @@ private fun Thread(
 ) {
     val list = rememberLazyListState()
     val last = messages.last()
-    val answers = RelayThread.answers(RelayThread.roundOf(messages, last.id))
-    val canReply = talking && !busy &&
-        RelayThread.crossTalk(answers, people.filter { it.listening }.map { it.service }).isNotEmpty()
+    val listening = people.filter { it.listening }.map { it.service }
+    val answers = RelayThread.answers(RelayThread.roundOf(messages, last.id)).filterKeys { it in listening }
+    val canReply = talking && !busy && RelayThread.crossTalk(answers, listening).isNotEmpty()
 
     LaunchedEffect(messages.size, queued) {
         list.animateScrollToItem(messages.lastIndex + if (queued.isNotBlank()) 1 else 0)

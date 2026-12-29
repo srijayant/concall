@@ -18,6 +18,8 @@ data class SiteAdapter(
     val userMessages: List<String>,
     /** Visible while the site is still writing. Empty means "use text stability only". */
     val busySignals: List<String>,
+    /** Parts inside a message that are the page's own, such as headings and thinking steps. */
+    val notTheAnswer: List<String> = emptyList(),
     /** What is likely to be in the way, for whoever is fixing the locators. */
     val blocker: String,
 )
@@ -84,6 +86,7 @@ object SiteAdapters {
     val grok = SiteAdapter(
         service = AiService.GROK,
         composers = listOf(
+            "[data-testid='chat-input'] [contenteditable='true']",
             "div.ProseMirror[contenteditable='true']",
             "textarea[aria-label]",
             "div[contenteditable='true']",
@@ -96,15 +99,22 @@ object SiteAdapters {
             "button[aria-label='Send']",
         ),
         assistantMessages = listOf(
+            "[data-testid='assistant-message'] [data-response-markdown]",
             "[data-testid='assistant-message']",
             ".response-content-markdown",
         ),
         userMessages = listOf("[data-testid='user-message']"),
         busySignals = listOf(
+            "button[data-testid='composer-stop']",
             "button[aria-label='Stop model response']",
-            "button[aria-label='Stop generating']",
         ),
-        blocker = "Grok renames its message blocks. A Cloudflare check can also cover the page.",
+        notTheAnswer = listOf(
+            "[data-no-copy]",
+            "[data-testid='conversation-trace-slot']",
+            "[data-testid='response-footer-actions']",
+            "[data-testid='conversation-response-sources']",
+        ),
+        blocker = "Grok keeps only the messages near the visible part of the chat in the page, so the driver scrolls to the end before it reads. A Cloudflare check can also cover the page.",
     )
 
     val claude = SiteAdapter(

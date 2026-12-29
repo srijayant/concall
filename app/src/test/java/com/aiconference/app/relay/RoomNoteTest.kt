@@ -29,4 +29,10 @@ class RoomNoteTest {
         listOf("https://chatgpt.com/c/6771-ab", "https://claude.ai/chat/1f2e", "https://gemini.google.com/app/9ab1", "https://grok.com/c/77?rid=1")
             .forEach { assertFalse(it, RoomNote.isFreshChat(it)) }
     }
+
+    @Test
+    fun aChangeInTheRoomNamesWhoIsLeft() {
+        val sent = RoomNote.roomChanged(AiService.CLAUDE, listOf(AiService.CLAUDE, AiService.GEMINI), "Hi")
+        assertEquals("(Who is on the call now: me, you, and Gemini.)\n\nHi", sent)
+    }
 }

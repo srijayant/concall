@@ -27,6 +27,7 @@ class RelaySession(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var generation = 0
+    private val underway = HashMap<AiService, Delivery>()
 
     /** Sends each AI its own text. */
     fun send(texts: Map<AiService, String>) {
@@ -37,7 +38,9 @@ class RelaySession(
             if (webView == null) {
                 onDone(service, RelayOutcome.Failed("${service.label}’s page isn’t open."))
             } else {
-                Delivery(SiteAdapters.forService(service), webView, text, round).start()
+                val delivery = Delivery(SiteAdapters.forService(service), webView, text, round)
+                underway[service] = delivery
+                delivery.start()
             }
         }
     }
@@ -45,6 +48,11 @@ class RelaySession(
     fun cancel() {
         generation += 1
         handler.removeCallbacksAndMessages(null)
+    }
+
+    /** Takes one AI out of the round and stops its page from writing. Nothing more is reported for it. */
+    fun drop(service: AiService) {
+        underway.remove(service)?.abandon()
     }
 
     private inner class Delivery(
@@ -59,6 +67,17 @@ class RelaySession(
         private var before = """{"n":0,"text":"","mine":0}"""
         private var pressed = false
         private var steps = 0
+        private var live = true
+
+        private fun current() = live && round == generation
+
+        fun abandon() {
+            live = false
+            val stop = ComposerDriver.stopScript(adapter)
+            webView.evaluateJavascript(stop, null)
+            // The stop button can appear a moment after the message goes.
+            handler.postDelayed({ if (adapter.service !in underway) webView.evaluateJavascript(stop, null) }, STOP_AGAIN_MS)
+        }
 
         private var startedAt = 0L
         private var lastText = ""
@@ -139,14 +158,17 @@ class RelaySession(
             finish(RelayOutcome.Failed(reason, "$name: $reason\n${result?.toString(1).orEmpty()}"))
         }
 
-        private fun finish(outcome: RelayOutcome) = onDone(adapter.service, outcome)
+        private fun finish(outcome: RelayOutcome) {
+            underway.remove(adapter.service)
+            onDone(adapter.service, outcome)
+        }
 
         private fun later(ms: Long, block: () -> Unit) {
-            handler.postDelayed({ if (round == generation) block() }, ms)
+            handler.postDelayed({ if (current()) block() }, ms)
         }
 
         private fun run(script: String, then: (JSONObject?) -> Unit) {
-            webView.evaluateJavascript(script) { raw -> if (round == generation) then(parse(raw)) }
+            webView.evaluateJavascript(script) { raw -> if (current()) then(parse(raw)) }
         }
     }
 
@@ -158,6 +180,7 @@ class RelaySession(
     companion object {
         private const val TYPE_MS = 350L
         private const val PRESS_MS = 900L
+        private const val STOP_AGAIN_MS = 1500L
         private const val MAX_STEPS = 12
         private const val POLL_MS = 500L
         private const val STABLE_MS = 1500L

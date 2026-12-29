@@ -36,6 +36,9 @@ object ComposerDriver {
     fun probeScript(adapter: SiteAdapter, text: String, before: String) =
         script(adapter, text, "probe($before)")
 
+    /** Presses the page's own stop button, if it is writing. */
+    fun stopScript(adapter: SiteAdapter) = script(adapter, "", "stop()")
+
     /** The page's structure around the text box, with no conversation text, for finding out why a send failed. */
     fun describeScript(adapter: SiteAdapter) = script(adapter, "", "describe()")
 
@@ -48,6 +51,7 @@ object ComposerDriver {
               var assistantSelectors = ${arr(adapter.assistantMessages)};
               var userSelectors = ${arr(adapter.userMessages)};
               var busySignals = ${arr(adapter.busySignals)};
+              var notTheAnswer = ${arr(adapter.notTheAnswer)};
               var message = ${JsStrings.quote(text)};
               $LIBRARY
               return JSON.stringify($call);
@@ -170,6 +174,7 @@ object ComposerDriver {
                 var tag = node.tagName.toUpperCase();
                 if (/^(BUTTON|SCRIPT|STYLE|SVG|TEXTAREA|INPUT|NOSCRIPT|TEMPLATE)$/.test(tag)) return;
                 if (node.getAttribute('role') === 'button' || node.isContentEditable) return;
+                if (notTheAnswer.some(function(sel) { return node.matches(sel); })) return;
                 if (tag === 'BR') { out.push('\n'); return; }
                 var style = getComputedStyle(node);
                 if (hidden(node, style)) return;
@@ -189,7 +194,10 @@ object ComposerDriver {
               function read(el) {
                 var out = [];
                 readInto(el, out, false);
-                return out.join('').replace(/[ \t]+\n/g, '\n')
+                // Some pages animate the words in a way that looks hidden. Then take what the browser shows.
+                var text = out.join('');
+                if (!text.trim() && !notTheAnswer.some(function(sel) { return el.querySelector(sel); })) text = el.innerText || '';
+                return text.replace(/[ \t]+\n/g, '\n')
                   .replace(/\n{3,}/g, '\n\n').trim();
               }
 
@@ -198,13 +206,50 @@ object ComposerDriver {
                 for (var i = 0; i < assistantSelectors.length; i++) {
                   var found = all(assistantSelectors[i]).filter(function(el) {
                     if (userSelectors.some(function(u) { try { return !!el.closest(u); } catch (e) { return false; } })) return false;
-                    if (!visible(el)) return false;
                     var t = squash(read(el));
                     return t.length > 0 && (!wanted || t !== wanted);
                   });
-                  if (found.length) return found;
+                  var shown = found.filter(visible);
+                  if (shown.length) found = shown;
+                  // Pages that recycle rows do not keep them in reading order.
+                  if (found.length) return found.sort(function(a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
                 }
                 return [];
+              }
+              // Which message this is, where the page says so.
+              function idOf(el) {
+                for (var up = el, i = 0; up && i < 8; up = up.parentElement, i++) {
+                  var id = up.getAttribute('data-message-id') || up.getAttribute('data-plane-row') || (/^response-/.test(up.id) ? up.id : '');
+                  if (id) return id;
+                }
+                return '';
+              }
+              // Long chats only keep the messages near the visible part in the page.
+              function toEnd() {
+                var from = null;
+                userSelectors.concat(assistantSelectors).some(function(sel) { var f = all(sel); from = f[f.length - 1] || null; return !!from; });
+                for (var up = from || document.querySelector('[data-testid="chat-transcript-scroller"]'); up && up !== document.body; up = up.parentElement) {
+                  if (up.scrollHeight > up.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(up).overflowY)) {
+                    up.scrollTop = up.scrollHeight;
+                    return;
+                  }
+                }
+              }
+              function myTop() {
+                var tops = [];
+                if (wanted) userSelectors.forEach(function(sel) {
+                  all(sel).forEach(function(el) {
+                    if (squash(el.textContent).indexOf(wanted.slice(0, 200)) >= 0) tops.push(el.getBoundingClientRect().top);
+                  });
+                });
+                return tops.length ? Math.max.apply(null, tops) : null;
+              }
+              function stop() {
+                var button = pick(busySignals, function(el) { return el.tagName === 'BUTTON'; }) || all('button').filter(function(el) {
+                  return /^stop\b/.test((el.getAttribute('aria-label') || '').toLowerCase()) && visible(el);
+                })[0];
+                if (button) button.click();
+                return { state: button ? 'stopped' : 'idle' };
               }
               // No locator matched: whatever comes after the person's own message.
               function afterMine() {
@@ -227,15 +272,21 @@ object ComposerDriver {
                 return '';
               }
               function before() {
+                toEnd();
                 var found = answers();
-                return { n: found.length, text: found.length ? read(found[found.length - 1]) : '', mine: mine(), follow: found.length ? '' : afterMine() };
+                var newest = found[found.length - 1];
+                return { n: found.length, text: found.length ? read(found[found.length - 1]) : '', mine: mine(), id: newest ? idOf(newest) : '', follow: found.length ? '' : afterMine() };
               }
               function probe(was) {
+                toEnd();
                 var found = answers();
                 var text = '', changed = false;
                 if (found.length) {
-                  text = read(found[found.length - 1]);
-                  changed = found.length > was.n || text !== was.text;
+                  var newest = found[found.length - 1], id = idOf(newest), top = myTop();
+                  text = read(newest);
+                  changed = found.length > was.n || text !== was.text || (!!id && !!was.id && id !== was.id);
+                  // An answer above my message is an old one.
+                  if (top !== null && newest.getBoundingClientRect().top < top) changed = false;
                 }
                 if (!changed) {
                   var follow = found.length ? '' : afterMine();

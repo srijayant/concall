@@ -117,6 +117,9 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     private var pendingReplies = 0
     private var noteInRound = ""
     private var talkRounds = 0
+
+    /** Who each AI was last told is on the call. */
+    private val toldRoom = HashMap<AiService, List<AiService>>()
     private var roundForAll = true
 
     /** AIs that had the note on a page whose address never gained a chat id. */
@@ -351,8 +354,13 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     /** The note in front of [text], unless this AI's open chat has already had it. */
     private fun withRoomNote(service: AiService, text: String): String {
-        if (!needsNote(service)) return text
-        return RoomNote.inFront(roomNote, service, AiService.entries.filter { inRoom(it) }, text)
+        val room = recipients()
+        val known = toldRoom.put(service, room)
+        return when {
+            needsNote(service) -> RoomNote.inFront(roomNote, service, room, text)
+            known != null && known != room -> RoomNote.roomChanged(service, room, text)
+            else -> text
+        }
     }
 
     private fun needsNote(service: AiService): Boolean {
@@ -367,9 +375,20 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     /** Signed in and not switched off, in the order they are listed. */
     fun recipients(): List<AiService> = AiService.entries.filter { inRoom(it) }
 
+    /** Leaving someone out takes effect at once: it stops writing, and nobody is passed its answers. */
     fun toggleRecipient(service: AiService) {
-        if (!leftOut.remove(service)) leftOut.add(service)
+        if (leftOut.remove(service)) return
+        leftOut.add(service)
+        val index = relayMessages.indexOfLast { it.from == service && it.pending }
+        if (index < 0) return
+        relay.drop(service)
+        relayMessages.removeAt(index)
+        oneFewerPending()
     }
+
+    /** What the others may be shown: answers from those still in the conversation. */
+    private fun answersStillIn(messageId: Long): Map<AiService, String> =
+        RelayThread.answers(RelayThread.roundOf(relayMessages, messageId)).filterKeys { it !in leftOut }
 
     /**
      * One message to everyone who is switched on, or to [only] one of them.
@@ -398,7 +417,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     private fun afterRound() {
         if (relayBusy || mode != ConferenceMode.TEXT) return
         val last = relayMessages.lastOrNull() ?: return
-        val answers = RelayThread.answers(RelayThread.roundOf(relayMessages, last.id))
+        val answers = answersStillIn(last.id)
         if (queued.isNotBlank()) {
             val said = queued
             val heard = if (talkToEachOther && roundForAll) answers else emptyMap()
@@ -412,7 +431,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     /** Pass the answers in [messageId]'s round around, so each AI responds to the others. */
     fun letThemReply(messageId: Long): Boolean {
-        val answers = RelayThread.answers(RelayThread.roundOf(relayMessages, messageId))
+        val answers = answersStillIn(messageId)
         talkRounds = 1
         return startRound(TALKING, RelayThread.crossTalk(answers, recipients()), auto = true)
     }
@@ -495,6 +514,10 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         } else {
             relayMessages.add(done.copy(id = nextMessageId++))
         }
+        oneFewerPending()
+    }
+
+    private fun oneFewerPending() {
         pendingReplies -= 1
         if (pendingReplies <= 0) {
             relayBusy = false
