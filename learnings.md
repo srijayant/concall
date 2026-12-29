@@ -69,9 +69,11 @@ The grid is WebViews in one activity on purpose. That sidesteps the one-flexible
 
 ## Voice
 
-On the phone, ChatGPT and Grok could talk, and only one of them was audible at a time. Each WebView asks Android for exclusive audio focus. The next tile to speak pauses the one already talking. Chromium's `AudioFocusDelegate` says two instances cannot hold focus together. `MixingAudioManager` grants each request and does not pass a later loss back to the WebView, so both keep playing and the phone mixes them. This has not been re-checked on a phone.
+On the phone, ChatGPT and Grok could talk, and only one of them was audible at a time. Each WebView asks Android for exclusive audio focus. The next tile to speak pauses the one already talking. Chromium's `AudioFocusDelegate` says two instances cannot hold focus together. `MixingAudioManager` grants each request and does not pass a later loss back to the WebView, so both keep playing and the phone mixes them. A later phone run confirmed the person could hear more than one tile at once.
 
-The single-mic rule also meant the AIs could not hear each other. Every tile may listen now. On the speaker an AI hears the others and itself. Headphones are the fix for that echo. Output mute is a DOM mute, not `AudioManager` per tile, because the tiles share one audio session.
+The single-mic rule also meant the AIs could not hear each other. Every tile may listen now. On the speaker an AI hears the others and itself. Output mute is a DOM mute, not `AudioManager` per tile, because the tiles share one audio session.
+
+Opening every mic was not enough. On the phone the person could hear every tile and talk to every tile, and the tiles still could not hear each other. Voice capture turns on echo cancellation, which subtracts whatever the speaker is playing from the microphone. The other AIs are exactly that sound. The tile's `getUserMedia` wrapper now asks for `echoCancellation: false` and `noiseSuppression: false`. `AudioController` stays in normal mode, because communication mode turns echo cancellation back on. Headphones make this worse, not better: they keep the other voices out of the microphone.
 
 Enforcing the old rule by denying the page's microphone request failed on the phone. Nobody tapped the tile's voice icon first; they pressed the mic button in ChatGPT and Claude, the request was denied, and the sites said "microphone access wasn't granted". The request is granted. Denying it is still the wrong way to mute a tile.
 

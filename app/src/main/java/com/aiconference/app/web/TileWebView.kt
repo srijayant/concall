@@ -63,9 +63,30 @@ object TileWebViewFactory {
           window.__aiconfOutputOn = true;
           if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
             var orig = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+            // Echo cancellation subtracts the speaker from the microphone.
+            // That is right for a phone call, and it is why one AI cannot
+            // hear another AI playing out loud. Ask for the room instead.
+            function roomMic(c) {
+              var next = {};
+              if (c) { for (var k in c) next[k] = c[k]; }
+              if (next.audio === undefined || next.audio === false) return next;
+              var spec = next.audio === true ? {} : next.audio;
+              var copy = {};
+              for (var key in spec) copy[key] = spec[key];
+              copy.echoCancellation = false;
+              copy.noiseSuppression = false;
+              next.audio = copy;
+              return next;
+            }
             navigator.mediaDevices.getUserMedia = function(c) {
-              return orig(c).then(function(s) {
+              var requested = c;
+              return orig(roomMic(c)).catch(function() { return orig(requested); }).then(function(s) {
                 window.__aiconfStreams.push(s);
+                s.getAudioTracks().forEach(function(t) {
+                  if (t.applyConstraints) {
+                    t.applyConstraints({ echoCancellation: false, noiseSuppression: false });
+                  }
+                });
                 if (window.__aiconfMicOn === false) {
                   s.getAudioTracks().forEach(function(t) { t.enabled = false; });
                 }

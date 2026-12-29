@@ -13,7 +13,7 @@ A conference-call-style Android app that puts **ChatGPT, Gemini, Claude, Grok, a
 - **One-activity grid (primary mode).** Android does not allow embedding other apps' windows, so the grid is built from WebViews inside a single activity. This also means the OxygenOS flexible-window limit never applies to the grid itself.
 - **Pop-out (focus mode).** Any AI tile can be popped out into its own task, which OxygenOS can show as a flexible/freeform window. Stock OxygenOS renders only one flexible window, so popping out a second tile automatically returns the first to the grid. The WebView is *reparented*, not reloaded — the session and any ongoing voice chat continue.
 - **Native apps.** The add-participant sheet can also launch the installed ChatGPT/Gemini/Claude/Grok app in a freeform window (they can never appear inside the grid — OS limitation).
-- **Audio.** Every tile can speak at the same time, and every tile can hear. The mic icon on a tile stops only that tile. The bottom-bar mic mutes all of them. Mute is done by wrapping `getUserMedia` and by muting media elements, with no page reload. Headphones keep an AI from hearing its own voice come back through the speaker.
+- **Audio.** Every tile can speak at the same time, and every tile can hear. The microphone is opened with echo cancellation and noise suppression off, so one AI can hear another AI playing on the speaker. The mic icon on a tile stops only that tile. The bottom-bar mic mutes all of them. Mute is done by wrapping `getUserMedia` and by muting media elements, with no page reload.
 
 ## Docs
 
@@ -92,6 +92,6 @@ Until the secrets exist, and for pull requests from forks, which never receive s
 - **Passkeys do not work in a tile.** Android only hands passkeys to browsers it trusts. On Google's page choose **Try another way** and use the password or the "Yes, it's me" prompt.
 - **Cloudflare challenges** can appear on claude.ai / grok.com; solve them manually in the tile.
 - **Gemini Live is not on the Gemini website.** Google's help page says Live is in the Gemini Android app, not in the Gemini web app. The Gemini tile is the website, so it has no Live button. The tile offers to open the Gemini app, which leaves the grid.
-- **On the speaker, each AI can hear the others and itself.** That is the conference. Headphones stop the speaker sound from coming back into the microphone.
+- **On the speaker, each AI can hear the others and itself.** That is the conference. An AI may answer its own voice.
 - **Memory:** four live WebViews plus the camera is heavy; mute/remove tiles you aren't using.
 - File uploads inside tiles (attachment pickers) are not wired up yet.

@@ -52,9 +52,9 @@ If Google answers with `/signin/rejected` or an OAuth error page, the tile shows
 
 Every tile plays into the app's audio session, so the others are heard together. Chromium asks for exclusive audio focus per WebView, and the next tile to speak pauses the one already talking. `ConferenceApp` answers WebView's audio-focus calls with `MixingAudioManager`, which grants focus and does not deliver a later loss, so Android mixes the streams. `MixingAudioManager` is compiled against `hidden-stubs/` because the platform constructor is hidden from the SDK.
 
-Every web tile may capture while the global mic is open. An injected script wraps `getUserMedia` and toggles track `enabled`, and mutes `<audio>` / `<video>` for output mute. That avoids reloading the page. A page that asks for the microphone is granted it. If that tile was muted, the request unmutes it. Denying the request made the sites report a blocked microphone. If Android has not granted the microphone yet, the request waits while `MainActivity` asks. A tile's mic icon mutes only that tile.
+Every web tile may capture while the global mic is open. An injected script wraps `getUserMedia`, turns echo cancellation and noise suppression off, and toggles track `enabled`. It also mutes `<audio>` / `<video>` for output mute. That avoids reloading the page. Echo cancellation stays off because it subtracts the speaker from the microphone, which is exactly the sound of the other tiles. A page that asks for the microphone is granted it. If that tile was muted, the request unmutes it. Denying the request made the sites report a blocked microphone. If Android has not granted the microphone yet, the request waits while `MainActivity` asks. A tile's mic icon mutes only that tile.
 
-`AudioController` puts the device in communication mode, which is the path with echo cancellation, and picks the output device: built-in speaker, or clear it for the earpiece. It does not mute a tile.
+`AudioController` keeps the device in normal mode and picks the output device: built-in speaker, or clear it for the earpiece. Communication mode would turn echo cancellation back on. It does not mute a tile.
 
 ## Process lifetime
 
