@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -179,6 +181,7 @@ private fun TalkSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 /** Takes the place of the text box once the discussion is over. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Ended(
     ended: EndedDiscussion,
@@ -200,10 +203,14 @@ private fun Ended(
             color = Look.Quiet,
             fontSize = 14.sp,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Go on", onResume, Modifier.weight(1f))
-            if (ended.uri != null) Pill("Share", { onShare(ended) }, Modifier.weight(1f))
-            Pill("New chat", onNewChat, Modifier.weight(1.5f), Look.Ink, Color.White)
+        // Wraps onto a second line when the phone's text is set large.
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Pill("Go on", onResume)
+            if (ended.uri != null) Pill("Share", { onShare(ended) })
+            Pill("New chat", onNewChat, fill = Look.Ink, ink = Color.White)
         }
     }
 }
