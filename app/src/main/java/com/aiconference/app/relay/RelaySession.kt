@@ -2,6 +2,7 @@ package com.aiconference.app.relay
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.webkit.WebView
 import com.aiconference.app.tiles.AiService
 import org.json.JSONObject
@@ -109,14 +110,14 @@ class RelaySession(
         }
 
         private fun waitForAnswer() {
-            startedAt = System.currentTimeMillis()
+            startedAt = SystemClock.elapsedRealtime()
             lastChangeAt = startedAt
             poll()
         }
 
         private fun poll(): Unit = later(POLL_MS) {
             run(ComposerDriver.probeScript(adapter, text, before)) { result ->
-                val now = System.currentTimeMillis()
+                val now = SystemClock.elapsedRealtime()
                 val answer = if (result?.optBoolean("changed") == true) result.optString("text") else ""
                 val busy = result?.optBoolean("busy") == true
                 if (answer != lastText) {

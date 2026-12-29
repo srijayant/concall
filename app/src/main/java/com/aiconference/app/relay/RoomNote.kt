@@ -12,7 +12,7 @@ object RoomNote {
 
         How it works:
         - My messages go to all of you at the same time.
-        - You can't see what the others say unless I pass it on. When I do, their names are on it.
+        - What the others say reaches you afterwards, with their names on it. Then you can answer them.
 
         How to be on this call:
         - Talk like a friend in a group discussion, not like a report. Keep it short unless I ask for more.

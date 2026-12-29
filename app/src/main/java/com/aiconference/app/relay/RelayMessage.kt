@@ -12,4 +12,8 @@ data class RelayMessage(
     val failed: Boolean = false,
     /** What the page looked like when it failed, without any conversation text. */
     val details: String = "",
+    /** The AI was asked to respond to the others and had nothing to add. */
+    val passed: Boolean = false,
+    /** Starts a round the app began by itself, so it is not the person's own message. */
+    val auto: Boolean = false,
 )

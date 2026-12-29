@@ -6,7 +6,7 @@ This is the briefing for anyone changing AI Conference. Read it before editing. 
 
 AI Conference is an Android app for a phone conference with ChatGPT, Gemini, Claude, and Grok, plus the person's own camera. The person talks, or types once, and the AIs answer. There is no backend, no account of our own, and no API key. Each AI is that service's own website, loaded in a WebView on the phone.
 
-The phone this is built for is a OnePlus on OxygenOS. It also has to work on stock Android. Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. The version is in `app/build.gradle.kts`. The current build is **0.2.2** (`versionCode` 12).
+The phone this is built for is a OnePlus on OxygenOS. It also has to work on stock Android. Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. The version is in `app/build.gradle.kts`. The current build is **0.2.3** (`versionCode` 13).
 
 The work lives on pull request **#3**, branch `cursor/seamless-login-f230`, based on `cursor/easier-login-4bab`. `main` is still the initial commit. Do not merge, and do not rewrite history: the retired signing key is still in that history, and rewriting it would not un-publish it.
 
@@ -65,7 +65,7 @@ A page that calls `window.open` gets a real second WebView, because an account c
 
 **Group note** (`RoomNoteScreen`, `relay/RoomNote.kt`) tells each AI that it is in a group. The person can rewrite it. It goes in front of the first message to each AI, and again when it changes or that site's chat has no id in its address. The thread shows only what the person typed.
 
-**Reply to each other** sends each AI the other answers from the same round, written by `RelayThread.crossTalk`. An AI is never sent its own answer, and failed replies are never passed on.
+**Let them talk to each other** is a switch the person sets once (`talkToEachOther`, on by default, saved). While it is on, each finished round to everyone starts another in which every AI gets the others' answers, written by `RelayThread.crossTalk`. An AI is never sent its own answer, and failed replies are never passed on. An AI with nothing to add answers PASS. The talk stops when all of them pass, when the switch goes off, or after ten rounds, when **Keep talking** continues it. The person can write at any time: the message waits for the round to end and then goes to everyone, with the others' answers.
 
 **Call** (`CallScreen`) has two settings. `EVERYONE` lets every page listen and speak at once. `MixingAudioManager` grants each WebView's audio-focus request and does not pass a later loss back, so Chromium does not pause the page that was already talking. `TURNS` opens only the current speaker's microphone and speaker. The order is ChatGPT, Grok, Claude. Gemini is not in it, because its website has no voice mode and its turn would never end. `TurnOrderSheet` reorders and can shuffle each round. `SilenceGate` advances only after that page's playback has been loud enough, for long enough, and then quiet. **Skip** is the fallback when no playback level arrives. The level meter uses `captureStream` on `<audio>` and `<video>`; voice that plays only through Web Audio may never show a level. Starting a site's voice session is a best-effort click on a button whose label mentions voice, talk, or live. If it misses, tap the name and press the site's own button.
 

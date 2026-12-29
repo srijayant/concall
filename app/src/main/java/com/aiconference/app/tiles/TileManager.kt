@@ -42,6 +42,14 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         private const val PREF_SETUP_DONE = "setup_done"
         private const val PREF_ROOM_NOTE = "room_note"
         private const val PREF_BRIEFED = "briefed_"
+        private const val PREF_TALK = "talk_to_each_other"
+
+        private const val TALKING = "Talking to each other"
+
+        /** The AIs pause here and wait for a tap, so a forgotten phone does not use up four plans. */
+        private const val MAX_TALK_ROUNDS = 10
+        private const val TALK_PAUSE_MS = 800L
+        private const val PAGES_BACK_MS = 5000L
 
         /** Gemini's website has no voice mode, so a turn given to it would never end. */
         private val VOICES = listOf(AiService.CHATGPT, AiService.GROK, AiService.CLAUDE)
@@ -69,6 +77,14 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     /** What every AI is told before the first message. The person can rewrite it. */
     var roomNote by mutableStateOf(prefs().getString(PREF_ROOM_NOTE, null) ?: RoomNote.DEFAULT)
+        private set
+
+    /** On: after every round the AIs answer each other, until they have nothing to add. */
+    var talkToEachOther by mutableStateOf(prefs().getBoolean(PREF_TALK, true))
+        private set
+
+    /** What the person wrote while the AIs were busy. It goes out when the round ends. */
+    var queued by mutableStateOf("")
         private set
 
     /** The AI whose own page is open full screen. */
@@ -100,6 +116,8 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     private var nextMessageId = 1L
     private var pendingReplies = 0
     private var noteInRound = ""
+    private var talkRounds = 0
+    private var roundForAll = true
 
     /** AIs that had the note on a page whose address never gained a chat id. */
     private val briefedHere = mutableSetOf<AiService>()
@@ -317,7 +335,11 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
             handler.removeCallbacks(pollEveryone)
             handler.post(pollEveryone)
         }
-        if (next == ConferenceMode.TEXT && previous != ConferenceMode.TEXT) endVoice()
+        if (next == ConferenceMode.TEXT && previous != ConferenceMode.TEXT) {
+            endVoice()
+            // A message left waiting when the call began goes out once the pages are back.
+            handler.postDelayed({ if (queued.isNotBlank()) afterRound() }, PAGES_BACK_MS)
+        }
         applyMicState()
         applyOutputState()
     }
@@ -349,17 +371,50 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         if (!leftOut.remove(service)) leftOut.add(service)
     }
 
-    /** One message to everyone who is switched on, or to [only] one of them. */
+    /**
+     * One message to everyone who is switched on, or to [only] one of them.
+     * While the AIs are busy, a message to everyone waits for the round to end.
+     */
     fun sendRelay(text: String, only: AiService? = null): Boolean {
         if (text.isBlank()) return false
-        val to = if (only != null) listOf(only) else recipients()
-        return startRound(text, to.associateWith { text })
+        if (only != null) return startRound(text, mapOf(only to text), forAll = false)
+        if (relayBusy) {
+            queued = listOf(queued, text).filter { it.isNotBlank() }.joinToString("\n")
+            return true
+        }
+        talkRounds = 0
+        val all = listOf(queued, text).filter { it.isNotBlank() }.joinToString("\n")
+        return startRound(all, recipients().associateWith { all }).also { if (it) queued = "" }
+    }
+
+    /** Turning it on picks up from the last answers. Turning it off lets the current ones finish. */
+    fun updateTalkToEachOther(on: Boolean) {
+        talkToEachOther = on
+        prefs().edit().putBoolean(PREF_TALK, on).apply()
+        if (on && !relayBusy) relayMessages.lastOrNull()?.let { letThemReply(it.id) }
+    }
+
+    /** What follows a finished round: the person's waiting message first, then the AIs' own talk. */
+    private fun afterRound() {
+        if (relayBusy || mode != ConferenceMode.TEXT) return
+        val last = relayMessages.lastOrNull() ?: return
+        val answers = RelayThread.answers(RelayThread.roundOf(relayMessages, last.id))
+        if (queued.isNotBlank()) {
+            val said = queued
+            val heard = if (talkToEachOther && roundForAll) answers else emptyMap()
+            talkRounds = 0
+            if (startRound(said, RelayThread.crossTalk(heard, recipients(), said))) queued = ""
+        } else if (talkToEachOther && roundForAll && talkRounds < MAX_TALK_ROUNDS) {
+            talkRounds += 1
+            startRound(TALKING, RelayThread.crossTalk(answers, recipients()), auto = true)
+        }
     }
 
     /** Pass the answers in [messageId]'s round around, so each AI responds to the others. */
     fun letThemReply(messageId: Long): Boolean {
         val answers = RelayThread.answers(RelayThread.roundOf(relayMessages, messageId))
-        return startRound("Reply to each other.", RelayThread.crossTalk(answers, recipients()))
+        talkRounds = 1
+        return startRound(TALKING, RelayThread.crossTalk(answers, recipients()), auto = true)
     }
 
     /** Ask the others about one AI's answer. */
@@ -371,11 +426,17 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         )
     }
 
-    private fun startRound(shown: String, texts: Map<AiService, String>): Boolean {
+    private fun startRound(
+        shown: String,
+        texts: Map<AiService, String>,
+        auto: Boolean = false,
+        forAll: Boolean = true,
+    ): Boolean {
         if (relayBusy || texts.isEmpty()) return false
         ensureRelayTiles()
         relayBusy = true
-        relayMessages.add(RelayMessage(nextMessageId++, null, shown))
+        roundForAll = forAll
+        relayMessages.add(RelayMessage(nextMessageId++, null, shown, auto = auto))
         texts.keys.forEach { service ->
             relayMessages.add(RelayMessage(nextMessageId++, service, "", pending = true))
         }
@@ -422,7 +483,8 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
                 // Only an answer proves the note arrived.
                 prefs().edit().putString(PREF_BRIEFED + service.name, noteInRound).apply()
                 if (RoomNote.isFreshChat(tileFor(service)?.let { webViews[it.id] }?.url)) briefedHere += service
-                RelayMessage(0, service, outcome.text)
+                val passed = RelayThread.isPass(outcome.text)
+                RelayMessage(0, service, if (passed) "Nothing to add." else outcome.text, passed = passed)
             }
             is RelayOutcome.Failed ->
                 RelayMessage(0, service, outcome.reason, failed = true, details = outcome.details)
@@ -434,7 +496,10 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
             relayMessages.add(done.copy(id = nextMessageId++))
         }
         pendingReplies -= 1
-        if (pendingReplies <= 0) relayBusy = false
+        if (pendingReplies <= 0) {
+            relayBusy = false
+            handler.postDelayed({ afterRound() }, TALK_PAUSE_MS)
+        }
     }
 
     private fun beginTurn() {

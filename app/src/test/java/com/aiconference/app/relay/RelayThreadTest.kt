@@ -45,4 +45,20 @@ class RelayThreadTest {
         assertFalse(AiService.CLAUDE in sent)
         assertEquals(3, sent.size)
     }
+
+    @Test
+    fun aPassIsNotAnAnswer() {
+        listOf("PASS", "Pass.", "**pass**").forEach { assertTrue(it, RelayThread.isPass(it)) }
+        assertFalse(RelayThread.isPass("I'd pass on the second idea."))
+        assertTrue(RelayThread.answers(listOf(RelayMessage(1, AiService.GROK, "PASS", passed = true))).isEmpty())
+    }
+
+    @Test
+    fun whatThePersonSaysReachesEveryoneWithTheOthersAnswers() {
+        val sent = RelayThread.crossTalk(mapOf(AiService.CLAUDE to "claude answer"), AiService.entries, "what about cost?")
+        assertEquals(4, sent.size)
+        assertEquals("what about cost?", sent.getValue(AiService.CLAUDE))
+        assertTrue(sent.getValue(AiService.GROK).contains("claude answer"))
+        assertTrue(sent.getValue(AiService.GROK).endsWith("what about cost?"))
+    }
 }

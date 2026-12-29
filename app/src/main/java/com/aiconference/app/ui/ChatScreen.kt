@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,12 +43,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,8 +64,11 @@ fun ChatScreen(
     people: List<Person>,
     messages: List<RelayMessage>,
     busy: Boolean,
+    talking: Boolean,
+    queued: String,
     draft: MutableState<String>,
     onSend: (String) -> Boolean,
+    onTalking: (Boolean) -> Unit,
     onTogglePerson: (AiService) -> Unit,
     onPeople: () -> Unit,
     onCall: () -> Unit,
@@ -91,16 +99,37 @@ fun ChatScreen(
                 )
             }
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(value = talking, role = Role.Switch, onValueChange = onTalking)
+                .heightIn(min = 48.dp)
+                .padding(start = 20.dp, end = 14.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Let them talk to each other", fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Switch(
+                checked = talking,
+                onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = Look.Ink,
+                    checkedThumbColor = Color.White,
+                    uncheckedTrackColor = Look.Paper,
+                    uncheckedThumbColor = Look.Outline,
+                    uncheckedBorderColor = Look.Outline,
+                ),
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth().background(Look.Ground)) {
             if (messages.isEmpty()) {
                 EmptyChat(people, onPeople)
             } else {
-                Thread(people, messages, busy, onRead, onLetThemReply)
+                Thread(people, messages, busy, talking, queued, onRead, onLetThemReply)
             }
         }
         Composer(
             hint = composerHint(people),
-            enabled = !busy && people.any { it.listening },
+            enabled = people.any { it.listening },
             draft = draft,
             onSend = onSend,
         )
@@ -163,15 +192,20 @@ private fun Thread(
     people: List<Person>,
     messages: List<RelayMessage>,
     busy: Boolean,
+    talking: Boolean,
+    queued: String,
     onRead: (RelayMessage) -> Unit,
     onLetThemReply: (Long) -> Unit,
 ) {
     val list = rememberLazyListState()
     val last = messages.last()
     val answers = RelayThread.answers(RelayThread.roundOf(messages, last.id))
-    val canReply = !busy && RelayThread.crossTalk(answers, people.filter { it.listening }.map { it.service }).size >= 2
+    val canReply = talking && !busy &&
+        RelayThread.crossTalk(answers, people.filter { it.listening }.map { it.service }).isNotEmpty()
 
-    LaunchedEffect(messages.size) { list.animateScrollToItem(messages.lastIndex) }
+    LaunchedEffect(messages.size, queued) {
+        list.animateScrollToItem(messages.lastIndex + if (queued.isNotBlank()) 1 else 0)
+    }
 
     LazyColumn(
         state = list,
@@ -182,7 +216,23 @@ private fun Thread(
         items(messages, key = { it.id }) { message ->
             val from = message.from
             when {
+                message.auto -> Text(
+                    message.text,
+                    color = Look.Quiet,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 from == null -> MyBubble(message.text)
+                message.passed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Badge(from)
+                    Text(
+                        "${from.label} has nothing to add",
+                        color = Look.Quiet,
+                        fontSize = 15.sp,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
                 message.pending -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Badge(from)
                     Text(
@@ -198,9 +248,17 @@ private fun Thread(
                 else -> Reply(from, "Read all", message.text) { onRead(message) }
             }
         }
+        if (queued.isNotBlank()) {
+            item(key = "queued") {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MyBubble(queued)
+                    Text("Goes out when they finish this round", color = Look.Quiet, fontSize = 14.sp)
+                }
+            }
+        }
         if (canReply) {
             item(key = "reply") {
-                Pill("Let them reply to each other", { onLetThemReply(last.id) }, Modifier.padding(start = 46.dp))
+                Pill("Keep talking", { onLetThemReply(last.id) }, Modifier.padding(start = 46.dp))
             }
         }
     }
@@ -310,7 +368,7 @@ fun AnswerScreen(
                 }
             }
         }
-        if (shown != null && !shown.pending && !shown.failed) {
+        if (shown != null && !shown.pending && !shown.failed && !shown.passed) {
             Pill(
                 "Ask the others what they think of this",
                 { onAskOthers(shown) },

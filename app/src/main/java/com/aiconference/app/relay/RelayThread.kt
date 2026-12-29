@@ -21,30 +21,44 @@ object RelayThread {
     fun answers(round: List<RelayMessage>): Map<AiService, String> = buildMap {
         round.forEach { message ->
             val from = message.from ?: return@forEach
-            if (!message.pending && !message.failed && message.text.isNotBlank()) put(from, message.text)
+            if (!message.pending && !message.failed && !message.passed && message.text.isNotBlank()) put(from, message.text)
         }
     }
 
     /**
      * What to send each of [to] so that it responds to the others. An AI is
      * never shown its own answer, and one with nothing to respond to is left out.
+     * When the person has [said] something meanwhile, everyone gets that too.
      */
-    fun crossTalk(answers: Map<AiService, String>, to: Collection<AiService>): Map<AiService, String> =
+    fun crossTalk(
+        answers: Map<AiService, String>,
+        to: Collection<AiService>,
+        said: String? = null,
+    ): Map<AiService, String> =
         buildMap {
             to.forEach { reader ->
                 val others = answers.filterKeys { it != reader }
-                if (others.isEmpty()) return@forEach
+                if (others.isEmpty()) {
+                    if (said != null) put(reader, said)
+                    return@forEach
+                }
                 val quoted = others.entries.joinToString("\n\n") { (service, text) ->
                     "${service.label} said:\n${clip(text)}"
                 }
                 put(
                     reader,
-                    "Here is what the others in the group said.\n\n$quoted\n\n" +
-                        "Reply to them in a few sentences. Say what you agree with, " +
-                        "what you would change, and why.",
+                    "Here is what the others in the group said.\n\n$quoted\n\n" + if (said != null) {
+                            "And here is what I say:\n$said"
+                        } else {
+                            "Reply to them in a few sentences. Say what you agree with, " +
+                                "what you would change, and why. If you have nothing new to add, " +
+                                "reply with only the word PASS."
+                        },
                 )
             }
         }
+
+    fun isPass(text: String): Boolean = text.filter { it.isLetter() }.equals("pass", ignoreCase = true)
 
     private fun clip(text: String): String =
         if (text.length <= MAX_QUOTED) text else text.take(MAX_QUOTED).trimEnd() + "…"
