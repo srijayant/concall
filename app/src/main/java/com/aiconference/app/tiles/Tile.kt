@@ -19,6 +19,9 @@ class Tile(
     /** Tile's media elements are muted via injected JS. */
     var outputMuted by mutableStateOf(false)
 
+    /** This tile is not listening. The other tiles still can. */
+    var micMuted by mutableStateOf(false)
+
     /** Tile currently lives in a separate pop-out window, grid shows a chip. */
     var poppedOut by mutableStateOf(false)
 

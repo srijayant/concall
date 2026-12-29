@@ -50,11 +50,11 @@ If Google answers with `/signin/rejected` or an OAuth error page, the tile shows
 
 ## Audio
 
-Every tile plays into the app's audio session, so the others are heard together.
+Every tile plays into the app's audio session, so the others are heard together. Chromium asks for exclusive audio focus per WebView, and the next tile to speak pauses the one already talking. `ConferenceApp` answers WebView's audio-focus calls with `MixingAudioManager`, which grants focus and does not deliver a later loss, so Android mixes the streams. `MixingAudioManager` is compiled against `hidden-stubs/` because the platform constructor is hidden from the SDK.
 
-The microphone is exclusive. `TileManager.activeMicTileId` is the only tile allowed to capture. An injected script wraps `getUserMedia` and toggles track `enabled`, and mutes `<audio>` / `<video>` for output mute. That avoids reloading the page. A page that asks for the microphone is granted it and becomes the active tile, because the request means the person pressed that page's mic button. Denying it made the sites report a blocked microphone. If Android has not granted the microphone yet, the request waits while `MainActivity` asks.
+Every web tile may capture while the global mic is open. An injected script wraps `getUserMedia` and toggles track `enabled`, and mutes `<audio>` / `<video>` for output mute. That avoids reloading the page. A page that asks for the microphone is granted it. If that tile was muted, the request unmutes it. Denying the request made the sites report a blocked microphone. If Android has not granted the microphone yet, the request waits while `MainActivity` asks. A tile's mic icon mutes only that tile.
 
-`AudioController` only picks the output device: built-in speaker, or clear it for the earpiece. It does not mute a tile.
+`AudioController` puts the device in communication mode, which is the path with echo cancellation, and picks the output device: built-in speaker, or clear it for the earpiece. It does not mute a tile.
 
 ## Process lifetime
 
@@ -64,4 +64,4 @@ Camera preview is CameraX in `CameraTile`, front camera by default. It is a part
 
 ## What is not here
 
-No accounts of our own, no tokens, no Firebase, no websocket between the AIs. They do not see each other except through the room speaker, which is why only one mic is open. Chrome's cookie jar is not the WebView's cookie jar, and neither is any native app's session. Being signed in to Chrome or to the ChatGPT app does not sign a tile in.
+No accounts of our own, no tokens, no Firebase, no websocket between the AIs. They hear each other only through the room speaker and the phone microphone. Gemini Live is not part of that: Google does not ship Live in the Gemini web app. Chrome's cookie jar is not the WebView's cookie jar, and neither is any native app's session. Being signed in to Chrome or to the ChatGPT app does not sign a tile in.

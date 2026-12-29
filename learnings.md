@@ -69,10 +69,15 @@ The grid is WebViews in one activity on purpose. That sidesteps the one-flexible
 
 ## Voice
 
-Four open mics plus the speaker means each model hears the others. Only one tile may capture.
+On the phone, ChatGPT and Grok could talk, and only one of them was audible at a time. Each WebView asks Android for exclusive audio focus. The next tile to speak pauses the one already talking. Chromium's `AudioFocusDelegate` says two instances cannot hold focus together. `MixingAudioManager` grants each request and does not pass a later loss back to the WebView, so both keep playing and the phone mixes them. This has not been re-checked on a phone.
 
-Enforcing that by denying the page's microphone request failed on the phone. Nobody tapped the tile's voice icon first; they pressed the mic button in ChatGPT and Claude, the request was denied, and the sites said "microphone access wasn't granted". The request is now granted and selects that tile. The other tiles are silenced by switching their audio tracks off.
- Headphones are the real fix for crosstalk. Output mute is a DOM mute, not `AudioManager` per tile, because the tiles share one audio session.
+The single-mic rule also meant the AIs could not hear each other. Every tile may listen now. On the speaker an AI hears the others and itself. Headphones are the fix for that echo. Output mute is a DOM mute, not `AudioManager` per tile, because the tiles share one audio session.
+
+Enforcing the old rule by denying the page's microphone request failed on the phone. Nobody tapped the tile's voice icon first; they pressed the mic button in ChatGPT and Claude, the request was denied, and the sites said "microphone access wasn't granted". The request is granted. Denying it is still the wrong way to mute a tile.
+
+## Gemini Live is not on the website
+
+Google's Android help page says Gemini Live is not available in the Gemini web app. The tile loads `gemini.google.com`, so there is no Live button to turn on. Live stays in the Gemini app, which Android will not draw inside a tile.
 
 ## Other traps
 

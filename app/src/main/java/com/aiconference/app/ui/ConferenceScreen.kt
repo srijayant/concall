@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -125,12 +124,10 @@ private fun HeaderBar(manager: TileManager) {
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.weight(1f))
-        val talking = manager.activeMicTileId?.let { manager.tileById(it)?.label }
         Text(
             text = when {
                 !manager.micOpen -> "Mic muted"
-                talking != null -> "Talking to $talking"
-                else -> "Press a tile's mic button to talk"
+                else -> "Every tile can hear"
             },
             color = Color(0xFF9A9AA5),
             style = MaterialTheme.typography.bodySmall,
@@ -183,7 +180,7 @@ private fun TileCard(
     modifier: Modifier = Modifier,
 ) {
     val accent = tile.service?.accent ?: Color(0xFF34C77B)
-    val isLiveMic = manager.micOpen && manager.activeMicTileId == tile.id
+    val isLiveMic = tile.kind == TileKind.WEB && manager.micOpen && !tile.micMuted
 
     Box(
         modifier = modifier
@@ -220,6 +217,26 @@ private fun TileCard(
                             contentColor = Color(0xFF101014),
                         ),
                     ) { Text("Sign in") }
+                } else if (tile.service == AiService.GEMINI) {
+                    // Google: Gemini Live is not in the Gemini web app.
+                    Text(
+                        text = if (actions.isNativeAppInstalled(AiService.GEMINI)) {
+                            "Live is in the Gemini app"
+                        } else {
+                            "Live is not on the Gemini website"
+                        },
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xE6101014))
+                            .clickable(enabled = actions.isNativeAppInstalled(AiService.GEMINI)) {
+                                actions.launchNativeNow(AiService.GEMINI)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
                 }
             }
             else -> CameraTile(
@@ -259,14 +276,10 @@ private fun TileCard(
             ) {
                 if (tile.kind == TileKind.WEB) {
                     TileAction(
-                        icon = Icons.Filled.RecordVoiceOver,
-                        description = "talk to ${tile.label}",
-                        tint = if (manager.activeMicTileId == tile.id) accent else Color.White,
-                    ) {
-                        manager.setActiveMicTile(
-                            if (manager.activeMicTileId == tile.id) null else tile.id
-                        )
-                    }
+                        icon = if (tile.micMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                        description = if (tile.micMuted) "unmute ${tile.label}" else "mute ${tile.label} mic",
+                        tint = if (tile.micMuted) Color(0xFFE05B5B) else Color.White,
+                    ) { manager.setTileMicMuted(tile, !tile.micMuted) }
                     TileAction(
                         icon = if (tile.outputMuted) Icons.AutoMirrored.Filled.VolumeOff
                         else Icons.AutoMirrored.Filled.VolumeUp,

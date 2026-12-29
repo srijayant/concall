@@ -16,11 +16,9 @@ import java.util.UUID
  * (so sessions survive recomposition / pop-out moves), sign-in, and mic
  * arbitration.
  *
- * Mic policy: at most ONE web tile holds a live microphone at a time
- * ("talking to"). Everything plays audio out through the shared app session,
- * so all participants are heard; the single-mic rule prevents four voice
- * modes from capturing each other's speech through the speaker. Pressing a
- * page's own mic button makes that tile the live one.
+ * Mic policy: every web tile may listen, so the AIs hear the room and each
+ * other. A tile's own mic control stops only that tile. The global mute
+ * stops all of them. Playback from every tile is mixed; see SharedPlayback.
  */
 class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
@@ -30,11 +28,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     val tiles = mutableStateListOf<Tile>()
 
-    /** Tile currently allowed to capture mic audio, or null = nobody. */
-    var activeMicTileId by mutableStateOf<String?>(null)
-        private set
-
-    /** Global user mute (push-to-talk off). Applies on top of the active tile. */
+    /** Global user mute. Applies to every tile. */
     var micOpen by mutableStateOf(true)
         private set
 
@@ -73,7 +67,6 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     fun removeTile(tile: Tile) {
         tiles.remove(tile)
-        if (activeMicTileId == tile.id) activeMicTileId = null
         closePopup(tile)
         webViews.remove(tile.id)?.let { wv ->
             (wv.parent as? android.view.ViewGroup)?.removeView(wv)
@@ -175,9 +168,9 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         return true
     }
 
-    /** Select which tile the user is talking to (null = mute everyone's mic). */
-    fun setActiveMicTile(tileId: String?) {
-        activeMicTileId = tileId
+    /** Stop or resume one tile's microphone. The others keep listening. */
+    fun setTileMicMuted(tile: Tile, muted: Boolean) {
+        tile.micMuted = muted
         applyMicState()
     }
 
@@ -195,7 +188,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     private fun applyMicState() {
         tiles.filter { it.kind == TileKind.WEB }.forEach { tile ->
             val service = tile.service ?: return@forEach
-            val enabled = micOpen && tile.id == activeMicTileId
+            val enabled = micOpen && !tile.micMuted
             webViews[tile.id]?.let { TileWebViewFactory.setMicEnabled(it, service, enabled) }
         }
     }
@@ -203,7 +196,9 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     // ---- TileWebViewFactory.Host ----
 
     override fun onMicRequested(tileId: String) {
-        if (activeMicTileId != tileId) setActiveMicTile(tileId)
+        val tile = tileById(tileId) ?: return
+        // Pressing the page's mic button means this tile should hear.
+        if (tile.micMuted) setTileMicMuted(tile, false)
     }
 
     override fun requestMicPermission(done: () -> Unit) {
@@ -215,7 +210,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         val service = tile.service ?: return
         val wv = webViews[tileId] ?: return
         // Re-assert per-tile state after navigation resets the page's JS world.
-        TileWebViewFactory.setMicEnabled(wv, service, micOpen && tileId == activeMicTileId)
+        TileWebViewFactory.setMicEnabled(wv, service, micOpen && !tile.micMuted)
         TileWebViewFactory.setOutputEnabled(wv, service, !tile.outputMuted)
     }
 

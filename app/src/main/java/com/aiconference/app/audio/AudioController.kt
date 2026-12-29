@@ -17,6 +17,9 @@ class AudioController(context: Context) {
         private set
 
     fun applyDefaultRouting() {
+        // Voice capture uses the communication path, which is the one with
+        // echo cancellation. Speaker routing below sends that path to the speaker.
+        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         setSpeaker(true)
     }
 
@@ -48,5 +51,6 @@ class AudioController(context: Context) {
             @Suppress("DEPRECATION")
             audioManager.isSpeakerphoneOn = false
         }
+        audioManager.mode = AudioManager.MODE_NORMAL
     }
 }

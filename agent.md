@@ -37,7 +37,9 @@ When the app binary changes:
 - Google can still refuse. `LoginUrls.isRefused` detects it, and the tile then offers email, Chrome, or the native app. Keep that fallback working.
 - Do not put another app inside a tile. Android will not embed a foreign window. `FreeformLauncher` can only ask for a freeform window, and OxygenOS usually ignores that and opens full screen.
 - Do not add API keys, a proxy, or a login server. The product is the services' own sites.
-- One microphone at a time. `TileManager` is the arbiter. Do not enforce it by denying a page's microphone request: the site then reports a blocked microphone. Grant it, make that tile the active one, and switch the other tiles' tracks off. Output mute is injected JavaScript, not a reload.
+- Every tile may listen. `TileManager` applies the global mute and each tile's own mute. Do not mute a tile by denying its microphone request: the site then reports a blocked microphone. Grant the request, and switch that tile's tracks off when it is muted. Output mute is injected JavaScript, not a reload.
+- Tiles must be able to speak at the same time. Chromium pauses the previous WebView when the next one takes audio focus. `MixingAudioManager` is what stops that. Do not send WebView back to the platform `AudioManager` for focus. The class is compiled against `hidden-stubs/` and is not an ordinary app source, because the SDK hides `AudioManager(Context)`.
+- Do not look for Gemini Live on `gemini.google.com`. Google does not put Live in the web app. The tile can open the Gemini app, and that app cannot be drawn inside the grid.
 - The WebView for a tile is one object, pooled in `TileManager` and reparented by `WebViewHost`. Do not create a second WebView to "refresh" a session.
 - Do not destroy or detach a WebView inside `onPageFinished`. Post that work.
 - Call `CookieManager.flush()` when sign-in ends and in `MainActivity.onPause`. Without the flush, a process kill drops the login.
@@ -56,5 +58,6 @@ When the app binary changes:
 | Open Chrome or the native app | `web/ChromeSignIn.kt`, `ui/MainActivity.kt` |
 | Mic, tile list, sign-in order, paste a link | `tiles/TileManager.kt` |
 | Speaker route | `audio/AudioController.kt` |
+| Several tiles speaking at once | `audio/SharedPlayback.kt`, `src/hidden/java/.../MixingAudioManager.java` |
 | Pop-out window | `popout/PopOutActivity.kt`, `popout/FreeformLauncher.kt` |
 | Keep the session alive | `service/CallGridService.kt` |

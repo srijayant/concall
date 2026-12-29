@@ -58,8 +58,8 @@ android {
         applicationId = "com.aiconference.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.1.5"
+        versionCode = 7
+        versionName = "0.1.6"
     }
 
     signingConfigs {
@@ -126,7 +126,35 @@ android.buildTypes.getByName("debug").signingConfig?.let { config ->
     )
 }
 
+// MixingAudioManager calls AudioManager(Context), which the phone exposes and
+// the SDK stub hides. Compile that one class against hidden-stubs/, then pack
+// the result into the app. The stub itself is not packaged.
+val hiddenStubClasses = layout.buildDirectory.dir("hidden-stubs")
+val mixingClasses = layout.buildDirectory.dir("mixing-audio")
+val compileHiddenStubs = tasks.register<JavaCompile>("compileHiddenStubs") {
+    source = fileTree(rootProject.file("hidden-stubs"))
+    classpath = files(android.bootClasspath)
+    destinationDirectory.set(hiddenStubClasses)
+    sourceCompatibility = "17"
+    targetCompatibility = "17"
+}
+val compileMixingAudio = tasks.register<JavaCompile>("compileMixingAudio") {
+    dependsOn(compileHiddenStubs)
+    source = fileTree("src/hidden/java")
+    classpath = files(hiddenStubClasses, android.bootClasspath)
+    destinationDirectory.set(mixingClasses)
+    sourceCompatibility = "17"
+    targetCompatibility = "17"
+}
+val mixingAudioJar = tasks.register<Jar>("mixingAudioJar") {
+    dependsOn(compileMixingAudio)
+    from(mixingClasses)
+    archiveFileName.set("mixing-audio.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("mixing-libs"))
+}
+
 dependencies {
+    implementation(files(mixingAudioJar.flatMap { it.archiveFile }))
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
 

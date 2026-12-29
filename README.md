@@ -13,7 +13,7 @@ A conference-call-style Android app that puts **ChatGPT, Gemini, Claude, Grok, a
 - **One-activity grid (primary mode).** Android does not allow embedding other apps' windows, so the grid is built from WebViews inside a single activity. This also means the OxygenOS flexible-window limit never applies to the grid itself.
 - **Pop-out (focus mode).** Any AI tile can be popped out into its own task, which OxygenOS can show as a flexible/freeform window. Stock OxygenOS renders only one flexible window, so popping out a second tile automatically returns the first to the grid. The WebView is *reparented*, not reloaded — the session and any ongoing voice chat continue.
 - **Native apps.** The add-participant sheet can also launch the installed ChatGPT/Gemini/Claude/Grok app in a freeform window (they can never appear inside the grid — OS limitation).
-- **Audio.** All tiles play into the shared app audio session, so every participant is heard. The microphone follows a "talking to" rule: only one tile hears you at a time, which keeps four voice modes from hearing each other through the speaker. Press the mic button inside a tile and that tile becomes the one you are talking to; the voice icon on a tile's bar switches or mutes it. A global mic mute and speaker/earpiece toggle live in the bottom bar. Mute/unmute is done by wrapping `getUserMedia` with an injected script — no page reloads.
+- **Audio.** Every tile can speak at the same time, and every tile can hear. The mic icon on a tile stops only that tile. The bottom-bar mic mutes all of them. Mute is done by wrapping `getUserMedia` and by muting media elements, with no page reload. Headphones keep an AI from hearing its own voice come back through the speaker.
 
 ## Docs
 
@@ -91,6 +91,7 @@ Until the secrets exist, and for pull requests from forks, which never receive s
 - **Google can still refuse the sign-in.** It decides per account and per device whether an in-app browser is acceptable. When it refuses, the tile says so and offers the service's email login instead (Gemini: Chrome, or the Gemini app). A magic-link email that opens in another app can be pasted back, or the code from that email typed into the page.
 - **Passkeys do not work in a tile.** Android only hands passkeys to browsers it trusts. On Google's page choose **Try another way** and use the password or the "Yes, it's me" prompt.
 - **Cloudflare challenges** can appear on claude.ai / grok.com; solve them manually in the tile.
-- **Voice crosstalk:** with speaker output, an AI's open mic would hear the other AIs — hence the single-open-mic rule. Headphones remove the issue entirely.
+- **Gemini Live is not on the Gemini website.** Google's help page says Live is in the Gemini Android app, not in the Gemini web app. The Gemini tile is the website, so it has no Live button. The tile offers to open the Gemini app, which leaves the grid.
+- **On the speaker, each AI can hear the others and itself.** That is the conference. Headphones stop the speaker sound from coming back into the microphone.
 - **Memory:** four live WebViews plus the camera is heavy; mute/remove tiles you aren't using.
 - File uploads inside tiles (attachment pickers) are not wired up yet.

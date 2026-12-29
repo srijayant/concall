@@ -26,6 +26,8 @@ Email is the fallback when Google refuses. Claude's email login sends a message 
 
 claude.ai sometimes shows a Cloudflare check. The person has to solve it in the tile. There is no bypass in this app.
 
+Voice mode on the website is the sound-wave icon in the chat box. The tile has to be allowed to hear, and Claude's speech has to stay audible while another tile is talking. Both of those are app behavior, not something the Claude page can fix.
+
 ## A Claude coding session
 
 - Change behavior in the files listed in [agent.md](agent.md). URL policy belongs in `LoginUrls`, with a unit test.
