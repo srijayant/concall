@@ -1,5 +1,7 @@
 package com.aiconference.app.ui
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,7 +13,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.aiconference.app.ConferenceMode
+import com.aiconference.app.relay.DiscussionFiles
+import com.aiconference.app.relay.EndedDiscussion
 import com.aiconference.app.relay.RelayMessage
 import com.aiconference.app.relay.RelayThread
 import com.aiconference.app.tiles.AiService
@@ -47,6 +52,7 @@ fun ConferenceScreen(
     val draft = rememberSaveable { mutableStateOf("") }
     var reading by remember { mutableStateOf<RelayMessage?>(null) }
     var editingNote by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
     val signingIn = manager.tiles.firstOrNull { it.signingIn && it.kind == TileKind.WEB }
     val inFront = signingIn ?: manager.openPage
 
@@ -91,7 +97,7 @@ fun ConferenceScreen(
                 AnswerScreen(
                     round = RelayThread.roundOf(manager.relayMessages, message.id),
                     startWith = message.from,
-                    busy = manager.relayBusy,
+                    busy = manager.relayBusy || manager.ended != null,
                     onBack = { reading = null },
                     onOpenPage = { manager.openPageOf(it) },
                     onAskOthers = { if (manager.askOthersAbout(it)) reading = null },
@@ -106,6 +112,11 @@ fun ConferenceScreen(
                 busy = manager.relayBusy,
                 talking = manager.talkToEachOther,
                 queued = manager.queued,
+                ended = manager.ended,
+                onResume = { manager.resumeDiscussion() },
+                onShare = { shareDiscussion(context, it) },
+                onNewChat = { manager.newChat() },
+                onEnd = { manager.endDiscussion() },
                 draft = draft,
                 onTalking = { manager.updateTalkToEachOther(it) },
                 onSend = { manager.sendRelay(it) },
@@ -118,6 +129,14 @@ fun ConferenceScreen(
             )
         }
     }
+}
+
+private fun shareDiscussion(context: Context, discussion: EndedDiscussion) {
+    val send = Intent(Intent.ACTION_SEND)
+        .setType(DiscussionFiles.MIME)
+        .putExtra(Intent.EXTRA_STREAM, discussion.uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(Intent.createChooser(send, "Share discussion"))
 }
 
 /** Keeps every page running while a screen covers it. */

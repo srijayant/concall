@@ -102,7 +102,7 @@ class RelaySession(
                     }
                     // It was there, send was pressed, and now it is gone.
                     pressed && state != "held" -> waitForAnswer()
-                    steps >= MAX_STEPS -> fail(
+                    steps >= (if (state == "none") MAX_STEPS_LOADING else MAX_STEPS) -> fail(
                         when (state) {
                             "none" -> "I couldn’t find where to type on $name’s page."
                             "empty" -> "$name’s page didn’t take the message."
@@ -182,6 +182,8 @@ class RelaySession(
         private const val PRESS_MS = 900L
         private const val STOP_AGAIN_MS = 1500L
         private const val MAX_STEPS = 12
+        /** A page that has just been opened can take a while to show its text box. */
+        private const val MAX_STEPS_LOADING = 30
         private const val POLL_MS = 500L
         private const val STABLE_MS = 1500L
         /** Nothing new and no sign of writing for this long means there is nothing to wait for. */

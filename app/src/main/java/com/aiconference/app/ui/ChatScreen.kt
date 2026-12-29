@@ -3,19 +3,25 @@ package com.aiconference.app.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
@@ -23,12 +29,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +59,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aiconference.app.relay.DiscussionFiles
+import com.aiconference.app.relay.EndedDiscussion
 import com.aiconference.app.relay.RelayMessage
 import com.aiconference.app.relay.RelayThread
 import com.aiconference.app.tiles.AiService
@@ -66,12 +73,17 @@ fun ChatScreen(
     busy: Boolean,
     talking: Boolean,
     queued: String,
+    ended: EndedDiscussion?,
+    onResume: () -> Unit,
+    onShare: (EndedDiscussion) -> Unit,
     draft: MutableState<String>,
     onSend: (String) -> Boolean,
     onTalking: (Boolean) -> Unit,
     onTogglePerson: (AiService) -> Unit,
     onPeople: () -> Unit,
     onCall: () -> Unit,
+    onNewChat: () -> Unit,
+    onEnd: () -> Unit,
     onNote: () -> Unit,
     onRead: (RelayMessage) -> Unit,
     onLetThemReply: (Long) -> Unit,
@@ -81,7 +93,8 @@ fun ChatScreen(
             modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("AI Con Call", style = Look.heading(24.sp), modifier = Modifier.weight(1f))
+            Text("AI Con Call", style = Look.heading(boxedText(24.sp, 25.dp)), maxLines = 1, modifier = Modifier.weight(1f))
+            RoundButton(Icons.Filled.AddComment, "New chat", onNewChat, enabled = messages.isNotEmpty())
             RoundButton(Icons.Filled.EditNote, "Edit the group note", onNote)
             Pill("Call", onCall, fill = Look.Ink, ink = Color.White, icon = Icons.Filled.Call)
         }
@@ -99,33 +112,39 @@ fun ChatScreen(
                 )
             }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .toggleable(value = talking, role = Role.Switch, onValueChange = onTalking)
-                .heightIn(min = 48.dp)
-                .padding(start = 20.dp, end = 14.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Let them talk to each other", fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Switch(
-                checked = talking,
-                onCheckedChange = null,
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = Look.Ink,
-                    checkedThumbColor = Color.White,
-                    uncheckedTrackColor = Look.Paper,
-                    uncheckedThumbColor = Look.Outline,
-                    uncheckedBorderColor = Look.Outline,
-                ),
-            )
-        }
         Box(Modifier.weight(1f).fillMaxWidth().background(Look.Ground)) {
             if (messages.isEmpty()) {
                 EmptyChat(people, onPeople)
             } else {
-                Thread(people, messages, busy, talking, queued, onRead, onLetThemReply)
+                Thread(people, messages, busy, talking && ended == null, queued, onRead, onLetThemReply)
             }
+        }
+        if (ended != null) {
+            Ended(ended, onResume, onShare, onNewChat)
+            return@Screen
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (messages.isEmpty()) {
+                Spacer(Modifier)
+            } else {
+                Text(
+                    "End discussion",
+                    color = Look.Stop,
+                    fontSize = boxedText(14.sp, 17.dp),
+                    maxLines = 1,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable(role = Role.Button, onClick = onEnd)
+                        .heightIn(min = 44.dp)
+                        .wrapContentHeight()
+                        .padding(horizontal = 12.dp),
+                )
+            }
+            TalkSwitch(talking, onTalking)
         }
         Composer(
             hint = composerHint(people),
@@ -133,6 +152,59 @@ fun ChatScreen(
             draft = draft,
             onSend = onSend,
         )
+    }
+}
+
+@Composable
+private fun TalkSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Talk to each other", color = Look.Quiet, fontSize = boxedText(13.sp, 15.dp), maxLines = 1)
+        Box(
+            modifier = Modifier
+                .requiredSize(30.dp, 18.dp)
+                .background(if (on) Look.Ink else Look.Outline, CircleShape)
+                .padding(3.dp),
+            contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(Modifier.size(12.dp).background(Color.White, CircleShape))
+        }
+    }
+}
+
+/** Takes the place of the text box once the discussion is over. */
+@Composable
+private fun Ended(
+    ended: EndedDiscussion,
+    onResume: () -> Unit,
+    onShare: (EndedDiscussion) -> Unit,
+    onNewChat: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(if (ended.name == null) "Discussion ended, but not saved" else "Discussion ended and saved", fontWeight = FontWeight.Bold)
+        Text(
+            when {
+                ended.name == null -> "The file couldn’t be written. Tap Go on, then end it again to retry. New chat clears it."
+                ended.uri == null -> ended.name
+                else -> "Downloads › ${DiscussionFiles.FOLDER} › ${ended.name}"
+            },
+            color = Look.Quiet,
+            fontSize = 14.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Go on", onResume, Modifier.weight(1f))
+            if (ended.uri != null) Pill("Share", { onShare(ended) }, Modifier.weight(1f))
+            Pill("New chat", onNewChat, Modifier.weight(1.5f), Look.Ink, Color.White)
+        }
     }
 }
 

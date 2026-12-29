@@ -58,7 +58,16 @@ object RelayThread {
             }
         }
 
-    fun isPass(text: String): Boolean = text.filter { it.isLetter() }.equals("pass", ignoreCase = true)
+    /** PASS alone, or PASS with a short reason after it. */
+    fun isPass(text: String): Boolean {
+        val words = text.trim().trimStart('*', '"', '_')
+        return words.filter { it.isLetter() }.equals("pass", ignoreCase = true) ||
+            (words.length < 80 && Regex("PASS\\b.*", RegexOption.DOT_MATCHES_ALL).matches(words))
+    }
+
+    /** Some AIs answer and still add the word on a line of its own. */
+    fun withoutPass(text: String): String =
+        text.lines().filterNot { it.filter(Char::isLetter) == "PASS" }.joinToString("\n").trim()
 
     private fun clip(text: String): String =
         if (text.length <= MAX_QUOTED) text else text.take(MAX_QUOTED).trimEnd() + "…"

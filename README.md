@@ -11,7 +11,8 @@ An Android group chat and conference call with **ChatGPT, Gemini, Claude, and Gr
 ## How it works
 
 - **Group chat.** Type once and every AI answers in the same thread. Tap a name at the top to leave someone out. Tap an answer to read all of it.
-- **Let them talk to each other.** A switch that stays as you set it. While it is on, the AIs keep answering each other until they have nothing to add, and you can write in at any time.
+- **End discussion and New chat.** Ending a discussion saves it as a `.md` file in Downloads, in the folder AI Con Call.
+- **Let them talk to each other.** A small switch, off until you turn it on, that stays as you set it. While it is on, the AIs keep answering each other until they have nothing to add, and you can write in at any time.
 - **Call.** Take turns, one voice at a time in an order you choose, or let everyone talk at once. The microphone is opened with echo cancellation off, so one AI can hear another on the speaker. Gemini's website has no voice mode, so it sits out.
 - **Each AI's own page** is a tap away: from its name in the call, or from its answer. Mute, reload, and the floating window are there.
 

@@ -48,8 +48,10 @@ class RelayThreadTest {
 
     @Test
     fun aPassIsNotAnAnswer() {
-        listOf("PASS", "Pass.", "**pass**").forEach { assertTrue(it, RelayThread.isPass(it)) }
+        listOf("PASS", "Pass.", "**pass**", "PASS. Nothing new from me.").forEach { assertTrue(it, RelayThread.isPass(it)) }
         assertFalse(RelayThread.isPass("I'd pass on the second idea."))
+        assertFalse(RelayThread.isPass("Pass on the second idea."))
+        assertEquals("I agree.", RelayThread.withoutPass("I agree.\n\nPASS"))
         assertTrue(RelayThread.answers(listOf(RelayMessage(1, AiService.GROK, "PASS", passed = true))).isEmpty())
     }
 

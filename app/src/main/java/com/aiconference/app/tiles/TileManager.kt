@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.aiconference.app.ConferenceMode
 import com.aiconference.app.popout.PopOutActivity
+import com.aiconference.app.relay.DiscussionFiles
+import com.aiconference.app.relay.EndedDiscussion
 import com.aiconference.app.relay.RelayMessage
 import com.aiconference.app.relay.RelayOutcome
 import com.aiconference.app.relay.RelaySession
@@ -42,7 +44,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         private const val PREF_SETUP_DONE = "setup_done"
         private const val PREF_ROOM_NOTE = "room_note"
         private const val PREF_BRIEFED = "briefed_"
-        private const val PREF_TALK = "talk_to_each_other"
+        private const val PREF_TALK = "talk_switch"
 
         private const val TALKING = "Talking to each other"
 
@@ -80,8 +82,14 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         private set
 
     /** On: after every round the AIs answer each other, until they have nothing to add. */
-    var talkToEachOther by mutableStateOf(prefs().getBoolean(PREF_TALK, true))
+    var talkToEachOther by mutableStateOf(prefs().getBoolean(PREF_TALK, false))
         private set
+
+    /** Set once the person ends the discussion. Nothing is sent until they go on or start a new one. */
+    var ended by mutableStateOf<EndedDiscussion?>(null)
+        private set
+    private val files = DiscussionFiles(appContext)
+    private var savedBefore: EndedDiscussion? = null
 
     /** What the person wrote while the AIs were busy. It goes out when the round ends. */
     var queued by mutableStateOf("")
@@ -395,7 +403,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
      * While the AIs are busy, a message to everyone waits for the round to end.
      */
     fun sendRelay(text: String, only: AiService? = null): Boolean {
-        if (text.isBlank()) return false
+        if (text.isBlank() || ended != null) return false
         if (only != null) return startRound(text, mapOf(only to text), forAll = false)
         if (relayBusy) {
             queued = listOf(queued, text).filter { it.isNotBlank() }.joinToString("\n")
@@ -410,12 +418,12 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     fun updateTalkToEachOther(on: Boolean) {
         talkToEachOther = on
         prefs().edit().putBoolean(PREF_TALK, on).apply()
-        if (on && !relayBusy) relayMessages.lastOrNull()?.let { letThemReply(it.id) }
+        if (on && !relayBusy && ended == null) relayMessages.lastOrNull()?.let { letThemReply(it.id) }
     }
 
     /** What follows a finished round: the person's waiting message first, then the AIs' own talk. */
     private fun afterRound() {
-        if (relayBusy || mode != ConferenceMode.TEXT) return
+        if (relayBusy || ended != null || mode != ConferenceMode.TEXT) return
         val last = relayMessages.lastOrNull() ?: return
         val answers = answersStillIn(last.id)
         if (queued.isNotBlank()) {
@@ -426,6 +434,44 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         } else if (talkToEachOther && roundForAll && talkRounds < MAX_TALK_ROUNDS) {
             talkRounds += 1
             startRound(TALKING, RelayThread.crossTalk(answers, recipients()), auto = true)
+        }
+    }
+
+    /** Stops everyone and saves what was said as a file. */
+    fun endDiscussion() {
+        if (ended != null || relayMessages.isEmpty()) return
+        relayMessages.filter { it.pending }.forEach { message -> message.from?.let { relay.drop(it) } }
+        relayMessages.removeAll { it.pending }
+        pendingReplies = 0
+        relayBusy = false
+        if (queued.isNotBlank()) relayMessages.add(RelayMessage(nextMessageId++, null, "$queued\n(Not sent)"))
+        queued = ""
+        ended = files.save(relayMessages, savedBefore).also { if (it.name != null) savedBefore = it }
+    }
+
+    /** Goes on with a discussion that was ended. Ending it again updates the same file. */
+    fun resumeDiscussion() {
+        ended = null
+    }
+
+    /** Saves the discussion, then opens an empty chat in the app and on every AI's page. */
+    fun newChat() {
+        if (ended == null) {
+            endDiscussion()
+            // Keep it on screen when it could not be saved. Asking again clears it.
+            if (ended?.let { it.name == null } == true) return
+        }
+        relayMessages.clear()
+        ended = null
+        savedBefore = null
+        talkRounds = 0
+        toldRoom.clear()
+        briefedHere.clear()
+        AiService.entries.forEach { service ->
+            val tile = tileFor(service)?.takeIf { it.checked && !it.onLoginPage } ?: return@forEach
+            // Not ready again until the empty page has loaded.
+            tile.checked = false
+            webViewFor(tile).loadUrl(service.url)
         }
     }
 
@@ -451,7 +497,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         auto: Boolean = false,
         forAll: Boolean = true,
     ): Boolean {
-        if (relayBusy || texts.isEmpty()) return false
+        if (relayBusy || ended != null || texts.isEmpty()) return false
         ensureRelayTiles()
         relayBusy = true
         roundForAll = forAll
@@ -503,7 +549,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
                 prefs().edit().putString(PREF_BRIEFED + service.name, noteInRound).apply()
                 if (RoomNote.isFreshChat(tileFor(service)?.let { webViews[it.id] }?.url)) briefedHere += service
                 val passed = RelayThread.isPass(outcome.text)
-                RelayMessage(0, service, if (passed) "Nothing to add." else outcome.text, passed = passed)
+                RelayMessage(0, service, if (passed) "Nothing to add." else RelayThread.withoutPass(outcome.text), passed = passed)
             }
             is RelayOutcome.Failed ->
                 RelayMessage(0, service, outcome.reason, failed = true, details = outcome.details)
