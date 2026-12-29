@@ -1,7 +1,53 @@
+import com.android.build.api.dsl.ApkSigningConfig
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// The signing key is never in the repo. Its location and passwords come from
+// environment variables, or from keystore.properties (gitignored) in the repo
+// root. README.md, "Signing", says how to create it.
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+
+fun signingValue(envName: String, propertyName: String): String? =
+    providers.environmentVariable(envName).orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: keystoreProperties.getProperty(propertyName)?.trim()?.takeIf { it.isNotEmpty() }
+
+val privateKey = mapOf(
+    "storeFile" to signingValue("CONCALL_KEYSTORE_FILE", "storeFile"),
+    "storePassword" to signingValue("CONCALL_KEYSTORE_PASSWORD", "storePassword"),
+    "keyAlias" to signingValue("CONCALL_KEY_ALIAS", "keyAlias"),
+    "keyPassword" to signingValue("CONCALL_KEY_PASSWORD", "keyPassword"),
+)
+val missingSigningValues = privateKey.filterValues { it == null }.keys
+val hasPrivateKey = missingSigningValues.isEmpty()
+if (!hasPrivateKey && missingSigningValues.size < privateKey.size) {
+    throw GradleException(
+        "The signing key is half configured: $missingSigningValues not set. " +
+            "Set all four values or none. See README.md, \"Signing\"."
+    )
+}
+
+// A debug keystore was committed to this public repo for one build (0.1.4).
+// Anyone can sign with it, so nothing may be signed with it again.
+val burnedKeySha256 = "c906b6b243061fb626bbb04b6d1ff5242a796c7be021c3c4435f7079ab4c14ac"
+
+fun certificateSha256(config: ApkSigningConfig): String? {
+    val file = config.storeFile ?: return null
+    if (!file.isFile) return null
+    val store = KeyStore.getInstance(file, config.storePassword.orEmpty().toCharArray())
+    val certificate = store.getCertificate(config.keyAlias)
+        ?: throw GradleException("No key named \"${config.keyAlias}\" in $file.")
+    return MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+        .joinToString("") { "%02x".format(it) }
 }
 
 android {
@@ -12,25 +58,32 @@ android {
         applicationId = "com.aiconference.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
     }
 
-    // One debug key for every machine that builds this, so a new build
-    // installs over the last one and the saved logins survive.
     signingConfigs {
-        getByName("debug") {
-            storeFile = rootProject.file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (hasPrivateKey) {
+            create("private") {
+                storeFile = rootProject.file(privateKey.getValue("storeFile")!!)
+                storePassword = privateKey.getValue("storePassword")
+                keyAlias = privateKey.getValue("keyAlias")
+                keyPassword = privateKey.getValue("keyPassword")
+            }
         }
     }
 
     buildTypes {
+        // Without the private key, debug falls back to this machine's own
+        // debug key. That build works, but cannot install over a build signed
+        // with the private key.
+        debug {
+            if (hasPrivateKey) signingConfig = signingConfigs.getByName("private")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasPrivateKey) signingConfig = signingConfigs.getByName("private")
         }
     }
 
@@ -50,6 +103,27 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+}
+
+android.buildTypes.getByName("debug").signingConfig?.let { config ->
+    if (hasPrivateKey && config.storeFile?.isFile != true) {
+        throw GradleException("Signing keystore not found: ${config.storeFile}")
+    }
+    val sha256 = runCatching { certificateSha256(config) }.getOrElse {
+        if (!hasPrivateKey) return@let
+        throw GradleException("Cannot read the signing keystore ${config.storeFile}: ${it.message}")
+    }
+    if (sha256 == burnedKeySha256) {
+        throw GradleException(
+            "${config.storeFile} holds the debug key that was committed to the public repo. " +
+                "It must not sign anything. Delete it and create a new key (README.md, \"Signing\")."
+        )
+    }
+    logger.lifecycle(
+        if (hasPrivateKey) "Signing with the private key, certificate SHA-256 $sha256."
+        else "No private signing key configured: using this machine's debug key. " +
+            "This build cannot install over one signed with the private key."
+    )
 }
 
 dependencies {
