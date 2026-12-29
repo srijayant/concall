@@ -2,16 +2,11 @@
 
 These are the failures already paid for. Do not repeat them.
 
-## The phone cannot download the build from the GitHub file page
+## The phone cannot download a build from the GitHub file page
 
-A `.apk` committed to the repo sits in GitHub's malware scan. On a phone that scan hangs and the download never starts. Wrapping the apk in `dist/ai-conference-debug.zip` was necessary and not sufficient: opening that zip from the repository file view still hangs, because the zip contains an apk.
+A `.apk` committed to the repo sits in GitHub's malware scan. On a phone that scan hangs and the download never starts. Wrapping the apk in a zip did not help on the repository file view, because the zip contains an apk. The `raw.githubusercontent.com` URL of that zip did download, and so did a Gofile share page.
 
-What does download:
-
-- `https://raw.githubusercontent.com/.../dist/ai-conference-debug.zip` returns `application/zip` directly. Confirmed for 0.1.4, 18,038,438 bytes, zip magic `PK`.
-- A Gofile share page also works on the phone. The 0.1.2 build was installed from one. The 0.1.4 page is linked from the README.
-
-Tell the user the direct URL. Do not tell them to open the file on github.com.
+Builds are no longer committed at all; the signing section below says why. The **Build** workflow attaches the apk to its run as an artifact. Downloading that artifact on the phone has not been tried. If it fails there, share a build signed with the private key through an upload page instead.
 
 ## Nothing on the phone can lend its login
 
@@ -54,9 +49,15 @@ Typing a password in a quarter-screen tile fails in practice. The **Sign in** co
 
 Claude's mail link, opened from Gmail, lands in Chrome. Claude then shows a code for the original browser. The code can be typed into the page that is still open, and the paste control on the sign-in screen loads an `https` URL only if the host is on that service's allow list. Anything else is rejected. Email is now the fallback for when Google refuses, not the main path.
 
-## A new signing key wipes every login
+## A new signing key wipes every login, and a public one gives the app away
 
-Each build machine generated its own debug key, so no build could install over the previous one. The person had to uninstall first, and uninstalling deletes the cookies. Every update meant signing in to everything again. `debug.keystore` is now in the repo and `app/build.gradle.kts` signs debug builds with it. 0.1.4 is the last build that needs an uninstall.
+Each build machine generated its own debug key, so no build could install over the previous one. The person had to uninstall first, and uninstalling deletes the cookies. Every update meant signing in to everything again.
+
+0.1.4 fixed that the wrong way. It committed `debug.keystore` and its passwords, and this repo is public. Anyone could then sign an apk that Android accepts as an update to the installed app, and that app holds the Google and AI-service sessions. 0.1.4 was also committed as `dist/ai-conference-debug.zip` and uploaded to a Gofile page.
+
+That key is retired. It is still in the git history, so it stays public. The build refuses to sign with it, 0.1.4 must not be installed, and a phone that has 0.1.4 must uninstall it.
+
+The fix that keeps both properties is one private key outside the repo: `keystore.properties` or environment variables on a build machine, repository secrets in GitHub Actions. README.md, "Signing", has the steps. A machine without the key still builds, with its own debug key.
 
 ## Cookies die if they are not flushed
 

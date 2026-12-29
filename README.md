@@ -1,11 +1,8 @@
 # AI Conference
 
-**Install 0.1.4 on the phone:** uninstall the previous app one last time, then download the zip, unzip, and install `ai-conference-debug.apk`. Builds from 0.1.4 on share one signing key, so later builds install over this one and keep the logins. The GitHub file page hangs on a phone (it scans the apk inside the zip and never finishes). These links serve the file directly:
+**Do not install 0.1.4.** It was signed with a key that was committed to this public repo, so anyone could sign an update to it. If it is on the phone, uninstall it. From 0.1.5 on, the signing key is private and not in the repo; see [Signing](#signing).
 
-- https://raw.githubusercontent.com/srijayant/concall/cursor/seamless-login-f230/dist/ai-conference-debug.zip
-- https://gofile.io/d/mrCZONwj (backup, if the first link is blocked on your network)
-
-Allow installs from the browser if Android asks.
+**Install on the phone:** builds are not committed to the repo. Each run of the **Build** workflow attaches the app. Sign in to GitHub, open the repo's **Actions** tab, pick the latest **Build** run, and download the `ai-conference-debug` artifact. Unzip it and install `ai-conference-debug.apk`. Allow installs from the browser if Android asks. The run's summary says which key signed the build. Only builds signed with the private key install over each other and keep the logins.
 
 **Signing in:** tap **Sign in** on the Gemini tile and sign in to Google once. The app then opens ChatGPT, Claude, and Grok in turn; on each, tap **Continue with Google** and pick the account. No password after the first time, and no browser.
 
@@ -34,10 +31,57 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 Requires JDK 17+ and the Android SDK (platform 35).
 
+## Signing
+
+Android installs an update only if it is signed with the same key as the app already on the phone. With any other key the app has to be uninstalled first, and that deletes every login. So every build meant for the phone is signed with one private key.
+
+That key is never in the repo. The repo is public, and whoever holds the key can sign an update to the app that holds the logins. Keystores, `keystore.properties`, and built apps are gitignored.
+
+Without the key the build still works. It is signed with the building machine's own debug key, and it cannot install over a build signed with the private key.
+
+### Create the key once
+
+On any computer with a JDK:
+
+```bash
+mkdir -p ~/keys
+keytool -genkeypair -v -keystore ~/keys/ai-conference.jks -storetype PKCS12 \
+  -alias ai-conference -keyalg RSA -keysize 2048 -validity 10000 \
+  -dname "CN=AI Conference"
+```
+
+`keytool` asks for a new password. Keep the file outside the repo, and back up the file and the password together, for example in a password manager. If either is lost, the next build needs an uninstall first.
+
+### Build on your own machine
+
+Create `keystore.properties` in the repo root:
+
+```properties
+storeFile=/absolute/path/to/ai-conference.jks
+storePassword=<the keystore password>
+keyAlias=ai-conference
+keyPassword=<the keystore password>
+```
+
+Or set `CONCALL_KEYSTORE_FILE`, `CONCALL_KEYSTORE_PASSWORD`, `CONCALL_KEY_ALIAS`, and `CONCALL_KEY_PASSWORD` in the environment; they win over the file. Set all four values or none. The build prints the SHA-256 of the certificate it signs with, and that value stays the same from build to build.
+
+### Build on GitHub Actions
+
+`.github/workflows/build.yml` runs the tests and builds the app for every pull request and every push to `main`. It signs with the private key when these repository secrets exist (**Settings → Secrets and variables → Actions → New repository secret**):
+
+| Secret | Value |
+| --- | --- |
+| `CONCALL_KEYSTORE_BASE64` | The keystore as one line of base64: `base64 -w0 ~/keys/ai-conference.jks` (macOS: `base64 -i ~/keys/ai-conference.jks`) |
+| `CONCALL_KEYSTORE_PASSWORD` | The keystore password |
+| `CONCALL_KEY_ALIAS` | `ai-conference` |
+| `CONCALL_KEY_PASSWORD` | The keystore password again |
+
+Until the secrets exist, and for pull requests from forks, which never receive secrets, the workflow signs with a throwaway key and says so in the run summary.
+
 ## On-device setup (OnePlus / OxygenOS)
 
 1. Grant camera, microphone, and notification permissions on first launch.
-2. Sign in to Google once. Tap **Sign in** on the Gemini tile; Google's own page opens full screen inside the app. Every tile shares that Google account, so when Gemini is in, the app opens the next tile that still needs an account: tap **Continue with Google** there and pick the account. Starting from any other tile works the same way. Sessions stay on the phone and survive app updates.
+2. Sign in to Google once. Tap **Sign in** on the Gemini tile; Google's own page opens full screen inside the app. Every tile shares that Google account, so when Gemini is in, the app opens the next tile that still needs an account: tap **Continue with Google** there and pick the account. Starting from any other tile works the same way. Sessions stay on the phone and survive updates signed with the same key.
 3. Optional, for multiple simultaneous pop-out windows: enable Developer options → *Enable freeform windows*, or run `adb shell settings put global enable_freeform_support 1` and reboot. Without it, pop-out works as a single-window focus mode.
 4. Recommended: exclude the app from battery optimization so OxygenOS doesn't kill the session in the background (a foreground service with camera/mic/media types is used, but OxygenOS is aggressive).
 

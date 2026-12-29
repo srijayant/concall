@@ -12,20 +12,22 @@ Read [architecture.md](architecture.md) and [learnings.md](learnings.md) before 
 
 JDK 17+ and Android SDK platform 35. The debug apk lands at `app/build/outputs/apk/debug/app-debug.apk`. `local.properties` is gitignored. Do not commit it.
 
-Debug builds are signed with `debug.keystore` in the repo root (password `android`, the standard debug values). It is committed on purpose: a build signed with any other key cannot install over the app on the phone, and replacing the app wipes every login. Do not regenerate it.
+The signing key is not in the repo and must never be. The repo is public, and a committed key lets anyone sign an update to an app that holds the person's logins. Do not commit a keystore, a signing password, or a file that holds one, and do not print them in logs or messages. 0.1.4 did commit one; that key is retired and `app/build.gradle.kts` refuses to sign with it.
+
+The build reads the key from `CONCALL_KEYSTORE_FILE`, `CONCALL_KEYSTORE_PASSWORD`, `CONCALL_KEY_ALIAS`, and `CONCALL_KEY_PASSWORD`, or from `keystore.properties` in the repo root (gitignored). README.md, "Signing", has the details. Without the key the build is signed with the machine's own debug key. That is fine for tests, but the result cannot install over the app on the phone, and replacing the app wipes every login. Say which key signed a build when you hand it over.
 
 Login URL rules live in `app/src/main/java/com/aiconference/app/web/LoginUrls.kt` and are covered by `app/src/test/java/com/aiconference/app/web/LoginUrlsTest.kt`. Extend those tests when a host or path changes. `BrowserIdentityTest` covers the User-Agent.
 
 ## Shipping a build the phone can install
 
-GitHub's file page hangs on a phone. It malware-scans the apk inside the zip and the download never finishes. A raw file URL does download.
+Builds are not committed. `dist/`, `*.apk`, and `*.aab` are gitignored.
 
 When the app binary changes:
 
 1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`.
-2. Rebuild, then replace `dist/ai-conference-debug.zip` with a zip whose only entry is `ai-conference-debug.apk`.
-3. Put a direct link in the README, not "open the file on GitHub". `raw.githubusercontent.com` works. A Gofile page is the backup when that host is blocked.
-4. Do not commit a bare `.apk`. That scan hangs even harder.
+2. Push. The **Build** workflow (`.github/workflows/build.yml`) runs the tests and attaches the apk to the run as the `ai-conference-debug` artifact.
+3. Read the run summary. It says whether the build was signed with the private key or a throwaway one. Only a build signed with the private key installs over the app on the phone.
+4. Tell the person which run holds the artifact. Do not commit an apk or a zip of one. GitHub's file page also hangs on a phone, because it malware-scans the apk.
 
 ## Rules that are easy to get wrong
 
