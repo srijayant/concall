@@ -56,7 +56,7 @@ object TileWebViewFactory {
 
     const val INIT_SCRIPT = """
         (function() {
-          if (window.__aiconfInit) return;
+          if (!window.__aiconfInit) {
           window.__aiconfInit = true;
 
           window.__aiconfStreams = [];
@@ -116,6 +116,40 @@ object TileWebViewFactory {
             var a = e.target && e.target.closest ? e.target.closest('a') : null;
             if (a && a.target === '_blank') a.target = '_self';
           }, true);
+          }
+
+          // Playback level for turn-taking. A media element can be metered
+          // with captureStream. Voice that plays only through Web Audio
+          // never shows up here, and the turn then waits instead of guessing.
+          window.__aiconfReadLevel = function() {
+            var peak = 0;
+            var els = document.querySelectorAll('audio,video');
+            for (var i = 0; i < els.length; i++) {
+              var el = els[i];
+              try {
+                if (!el.__aiconfMeter) {
+                  var stream = el.captureStream ? el.captureStream() : (el.mozCaptureStream ? el.mozCaptureStream() : null);
+                  if (!stream || !stream.getAudioTracks().length) continue;
+                  var ctx = window.__aiconfMeterCtx || (window.__aiconfMeterCtx = new (window.AudioContext || window.webkitAudioContext)());
+                  var src = ctx.createMediaStreamSource(stream);
+                  var analyser = ctx.createAnalyser();
+                  analyser.fftSize = 512;
+                  src.connect(analyser);
+                  el.__aiconfMeter = analyser;
+                }
+                var data = new Uint8Array(el.__aiconfMeter.fftSize);
+                el.__aiconfMeter.getByteTimeDomainData(data);
+                var sum = 0;
+                for (var j = 0; j < data.length; j++) {
+                  var v = (data[j] - 128) / 128;
+                  sum += v * v;
+                }
+                var rms = Math.sqrt(sum / data.length);
+                if (rms > peak) peak = rms;
+              } catch (e) {}
+            }
+            return peak;
+          };
         })();
     """
 
@@ -353,5 +387,36 @@ object TileWebViewFactory {
     fun setOutputEnabled(webView: WebView, service: AiService, enabled: Boolean) {
         if (!LoginUrls.isServicePage(service, webView.url)) return
         webView.evaluateJavascript("window.__aiconfSetOutput && window.__aiconfSetOutput($enabled);", null)
+    }
+
+    /** Best effort. Each site names its voice button differently, and some hide it. */
+    fun startVoice(webView: WebView, service: AiService) {
+        if (!LoginUrls.isServicePage(service, webView.url)) return
+        webView.evaluateJavascript(
+            """
+            (function() {
+              var nodes = document.querySelectorAll('button,[role="button"]');
+              for (var i = 0; i < nodes.length; i++) {
+                var label = ((nodes[i].getAttribute('aria-label') || '') + ' ' + (nodes[i].textContent || '')).toLowerCase();
+                if (/voice|talk|live|dictat/.test(label) && !/stop|end|mute/.test(label)) {
+                  nodes[i].click();
+                  return true;
+                }
+              }
+              return false;
+            })();
+            """.trimIndent(),
+            null,
+        )
+    }
+
+    fun readLevel(webView: WebView, service: AiService, done: (Float) -> Unit) {
+        if (!LoginUrls.isServicePage(service, webView.url)) {
+            done(0f)
+            return
+        }
+        webView.evaluateJavascript("window.__aiconfReadLevel ? window.__aiconfReadLevel() : 0") { raw ->
+            done(raw?.toFloatOrNull() ?: 0f)
+        }
     }
 }

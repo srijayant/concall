@@ -1,12 +1,20 @@
 package com.aiconference.app.tiles
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.aiconference.app.ConferenceMode
 import com.aiconference.app.popout.PopOutActivity
+import com.aiconference.app.relay.RelayMessage
+import com.aiconference.app.relay.RelaySession
+import com.aiconference.app.relay.SiteAdapters
+import com.aiconference.app.turns.SilenceGate
+import com.aiconference.app.turns.TurnOrder
 import com.aiconference.app.web.LoginUrls
 import com.aiconference.app.web.TileWebViewFactory
 import java.util.UUID
@@ -24,6 +32,7 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     companion object {
         const val MAX_TILES = 6
+        private const val TURN_POLL_MS = 200L
     }
 
     val tiles = mutableStateListOf<Tile>()
@@ -32,10 +41,51 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     var micOpen by mutableStateOf(true)
         private set
 
+    var mode by mutableStateOf(ConferenceMode.GRID)
+        private set
+
+    val relayMessages = mutableStateListOf<RelayMessage>()
+    var relayBusy by mutableStateOf(false)
+        private set
+
+    var turnRandom by mutableStateOf(false)
+        private set
+    var turnRevision by mutableStateOf(0)
+        private set
+    var turnStatus by mutableStateOf("")
+        private set
+
     /** Set by the activity on screen. Asks Android for the microphone, then calls back. */
     var micPermissionRequester: ((done: () -> Unit) -> Unit)? = null
 
     private val webViews = HashMap<String, WebView>()
+    private val turns = TurnOrder()
+    private val silence = SilenceGate()
+    private val handler = Handler(Looper.getMainLooper())
+    private var nextMessageId = 1L
+    private var pendingReplies = 0
+    private val relay = RelaySession(
+        webViewFor = { service -> tileFor(service)?.let { webViewFor(it) } },
+        onReply = { service, text -> finishRelayReply(service, text) },
+    )
+    private val pollTurns = object : Runnable {
+        override fun run() {
+            if (mode != ConferenceMode.TURNS) return
+            val service = turns.current()
+            val tile = tileFor(service)
+            val webView = tile?.let { webViews[it.id] }
+            if (tile == null || webView == null) {
+                handler.postDelayed(this, TURN_POLL_MS)
+                return
+            }
+            TileWebViewFactory.readLevel(webView, service) { level ->
+                if (mode != ConferenceMode.TURNS || turns.current() != service) return@readLevel
+                if (silence.onLevel(level, TURN_POLL_MS)) advanceTurn()
+                else if (silence.heardSpeech) turnStatus = "${service.label} is speaking"
+            }
+            handler.postDelayed(this, TURN_POLL_MS)
+        }
+    }
 
     /** Windows opened by a tile's page, at most one per tile. */
     private val popups = HashMap<String, WebView>()
@@ -181,16 +231,123 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     fun setOutputMuted(tile: Tile, muted: Boolean) {
         tile.outputMuted = muted
-        val service = tile.service ?: return
-        webViews[tile.id]?.let { TileWebViewFactory.setOutputEnabled(it, service, !muted) }
+        applyOutputState()
+    }
+
+    fun switchMode(next: ConferenceMode) {
+        if (mode == next) return
+        mode = next
+        if (next == ConferenceMode.TEXT) ensureRelayTiles()
+        if (next == ConferenceMode.TURNS) beginTurn() else stopTurns()
+        applyMicState()
+        applyOutputState()
+    }
+
+    fun sendRelay(text: String) {
+        if (relayBusy || text.isBlank()) return
+        ensureRelayTiles()
+        relayBusy = true
+        relayMessages.add(RelayMessage(nextMessageId++, null, text))
+        SiteAdapters.all.forEach { adapter ->
+            relayMessages.add(RelayMessage(nextMessageId++, adapter.service, "", pending = true))
+        }
+        pendingReplies = SiteAdapters.all.size
+        relay.send(text)
+    }
+
+    fun turnSnapshot() = turns.snapshot()
+
+    fun currentSpeaker(): AiService = turns.current()
+
+    fun moveTurn(from: Int, to: Int) {
+        turns.move(from, to)
+        turnRevision += 1
+        if (mode == ConferenceMode.TURNS) beginTurn()
+    }
+
+    fun updateTurnRandom(on: Boolean) {
+        turns.setRandom(on)
+        turnRandom = on
+        turnRevision += 1
+    }
+
+    /** Used when silence detection never hears the reply. Does not skip a turn that is still speaking. */
+    fun skipTurn() {
+        if (mode == ConferenceMode.TURNS) advanceTurn()
+    }
+
+    private fun ensureRelayTiles() {
+        SiteAdapters.all.forEach { adapter ->
+            val tile = tileFor(adapter.service) ?: addWebTile(adapter.service) ?: return@forEach
+            webViewFor(tile)
+        }
+    }
+
+    private fun tileFor(service: AiService): Tile? =
+        tiles.firstOrNull { it.kind == TileKind.WEB && it.service == service }
+
+    private fun finishRelayReply(service: AiService, text: String) {
+        val index = relayMessages.indexOfLast { it.from == service && it.pending }
+        if (index >= 0) {
+            relayMessages[index] = relayMessages[index].copy(text = text, pending = false)
+        } else {
+            relayMessages.add(RelayMessage(nextMessageId++, service, text))
+        }
+        pendingReplies -= 1
+        if (pendingReplies <= 0) relayBusy = false
+    }
+
+    private fun beginTurn() {
+        silence.reset()
+        val service = turns.current()
+        turnStatus = "Waiting for ${service.label}"
+        turnRevision += 1
+        applyMicState()
+        applyOutputState()
+        tileFor(service)?.let { tile ->
+            webViews[tile.id]?.let { TileWebViewFactory.startVoice(it, service) }
+        }
+        handler.removeCallbacks(pollTurns)
+        handler.post(pollTurns)
+    }
+
+    private fun advanceTurn() {
+        turns.advance()
+        beginTurn()
+    }
+
+    private fun stopTurns() {
+        handler.removeCallbacks(pollTurns)
+        silence.reset()
+        turnStatus = ""
     }
 
     private fun applyMicState() {
         tiles.filter { it.kind == TileKind.WEB }.forEach { tile ->
             val service = tile.service ?: return@forEach
-            val enabled = micOpen && !tile.micMuted
+            val enabled = micOpen && !tile.micMuted && micAllowed(service)
             webViews[tile.id]?.let { TileWebViewFactory.setMicEnabled(it, service, enabled) }
         }
+    }
+
+    private fun applyOutputState() {
+        tiles.filter { it.kind == TileKind.WEB }.forEach { tile ->
+            val service = tile.service ?: return@forEach
+            val enabled = !tile.outputMuted && outputAllowed(service)
+            webViews[tile.id]?.let { TileWebViewFactory.setOutputEnabled(it, service, enabled) }
+        }
+    }
+
+    private fun micAllowed(service: AiService): Boolean = when (mode) {
+        ConferenceMode.GRID -> true
+        ConferenceMode.TEXT -> false
+        ConferenceMode.TURNS -> service == turns.current()
+    }
+
+    private fun outputAllowed(service: AiService): Boolean = when (mode) {
+        ConferenceMode.GRID -> true
+        ConferenceMode.TEXT -> false
+        ConferenceMode.TURNS -> service == turns.current()
     }
 
     // ---- TileWebViewFactory.Host ----
@@ -210,8 +367,8 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
         val service = tile.service ?: return
         val wv = webViews[tileId] ?: return
         // Re-assert per-tile state after navigation resets the page's JS world.
-        TileWebViewFactory.setMicEnabled(wv, service, micOpen && !tile.micMuted)
-        TileWebViewFactory.setOutputEnabled(wv, service, !tile.outputMuted)
+        TileWebViewFactory.setMicEnabled(wv, service, micOpen && !tile.micMuted && micAllowed(service))
+        TileWebViewFactory.setOutputEnabled(wv, service, !tile.outputMuted && outputAllowed(service))
     }
 
     /**

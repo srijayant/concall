@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.aiconference.app.ConferenceMode
 import com.aiconference.app.tiles.AiService
 import com.aiconference.app.tiles.Tile
 import com.aiconference.app.tiles.TileKind
@@ -80,6 +81,7 @@ fun ConferenceScreen(
     speakerOn: Boolean,
 ) {
     var showAddSheet by remember { mutableStateOf(false) }
+    var showTurnSheet by remember { mutableStateOf(false) }
     val signingIn = manager.tiles.firstOrNull { it.signingIn && it.kind == TileKind.WEB }
     if (signingIn != null) {
         SignInScreen(tile = signingIn, manager = manager, actions = actions)
@@ -88,12 +90,25 @@ fun ConferenceScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF101014))) {
         HeaderBar(manager)
-        TileGrid(
-            manager = manager,
-            actions = actions,
-            hasCameraPermission = hasCameraPermission,
-            modifier = Modifier.weight(1f),
-        )
+        ModeSwitch(manager)
+        when (manager.mode) {
+            ConferenceMode.TEXT -> Box(Modifier.weight(1f).fillMaxWidth()) {
+                // Tiles stay attached and resumed. The thread covers them.
+                HiddenRelayTiles(manager)
+                RelayScreen(manager)
+            }
+            ConferenceMode.GRID, ConferenceMode.TURNS -> {
+                if (manager.mode == ConferenceMode.TURNS) {
+                    TurnBar(manager, onOrder = { showTurnSheet = true })
+                }
+                TileGrid(
+                    manager = manager,
+                    actions = actions,
+                    hasCameraPermission = hasCameraPermission,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         ControlBar(
             manager = manager,
             speakerOn = speakerOn,
@@ -108,6 +123,63 @@ fun ConferenceScreen(
             actions = actions,
             onDismiss = { showAddSheet = false },
         )
+    }
+    if (showTurnSheet) {
+        TurnOrderSheet(manager = manager, onDismiss = { showTurnSheet = false })
+    }
+}
+
+@Composable
+private fun ModeSwitch(manager: TileManager) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ModeChip("Grid", manager.mode == ConferenceMode.GRID) { manager.switchMode(ConferenceMode.GRID) }
+        ModeChip("Text", manager.mode == ConferenceMode.TEXT) { manager.switchMode(ConferenceMode.TEXT) }
+        ModeChip("Turns", manager.mode == ConferenceMode.TURNS) { manager.switchMode(ConferenceMode.TURNS) }
+    }
+}
+
+@Composable
+private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = if (selected) Color(0xFF101014) else Color.White,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) Color(0xFF34C77B) else Color(0xFF2A2A32))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun TurnBar(manager: TileManager, onOrder: () -> Unit) {
+    val speaker = manager.currentSpeaker()
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            manager.turnStatus.ifBlank { "Waiting for ${speaker.label}" },
+            color = speaker.accent,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onOrder) { Text("Order") }
+        TextButton(onClick = { manager.skipTurn() }) { Text("Next") }
+    }
+}
+
+/** Keeps the four relay WebViews alive while the thread covers them. */
+@Composable
+private fun HiddenRelayTiles(manager: TileManager) {
+    Box(Modifier.fillMaxSize()) {
+        manager.tiles.filter { it.kind == TileKind.WEB && it.service != null }.forEach { tile ->
+            WebTile(tile, manager, Modifier.fillMaxSize())
+        }
     }
 }
 
@@ -127,6 +199,8 @@ private fun HeaderBar(manager: TileManager) {
         Text(
             text = when {
                 !manager.micOpen -> "Mic muted"
+                manager.mode == ConferenceMode.TEXT -> "Tiles are hidden"
+                manager.mode == ConferenceMode.TURNS -> "One voice at a time"
                 else -> "Every tile can hear"
             },
             color = Color(0xFF9A9AA5),

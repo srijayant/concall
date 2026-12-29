@@ -4,10 +4,12 @@ One Android process. One grid. No server.
 
 ```
 MainActivity
-  ConferenceScreen          Compose UI: grid, sign-in, add sheet
-  TileManager               tile list, WebView pool, which mic is live
+  ConferenceScreen          Compose UI: grid, text thread, turns, sign-in, add sheet
+  TileManager               tile list, WebView pool, mode, which mic is live
     TileWebViewFactory      one WebView per AI tile
     CameraTile              CameraX preview, not a WebView
+    RelaySession            types one message into each hidden tile and reads the reply
+    TurnOrder, SilenceGate  who speaks, and when that reply has gone quiet
   AudioController           speaker vs earpiece for the mixed output
   CallGridService           foreground service so OxygenOS does not kill the call
   PopOutActivity            reparents one WebView into its own task
@@ -61,6 +63,10 @@ Every web tile may capture while the global mic is open. An injected script wrap
 `CallGridService` is a foreground service of type camera, microphone, and media playback, limited to the permissions actually granted. It exists because OxygenOS kills a background WebView that is playing or listening. The notification brings `MainActivity` back.
 
 Camera preview is CameraX in `CameraTile`, front camera by default. It is a participant tile, not the AI's camera.
+
+## Modes
+
+The header switches **Grid**, **Text**, and **Turns**. Grid is the tile conference. Text covers the tiles with one thread: `RelaySession` drives the ChatGPT, Gemini, Grok, and Claude WebViews through `SiteAdapters` and `ComposerDriver`, then tags each reply. The WebViews stay attached behind the thread so the sessions keep running. Turns leaves the tiles visible. Only the current speaker's microphone and speaker are on. `SilenceGate` advances only after that tile's playback has been heard and then quiet. **Next** is the fallback when no level arrives. The order sheet can drag-reorder the four speakers, and random mode reshuffles each new round.
 
 ## What is not here
 

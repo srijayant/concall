@@ -37,7 +37,8 @@ When the app binary changes:
 - Google can still refuse. `LoginUrls.isRefused` detects it, and the tile then offers email, Chrome, or the native app. Keep that fallback working.
 - Do not put another app inside a tile. Android will not embed a foreign window. `FreeformLauncher` can only ask for a freeform window, and OxygenOS usually ignores that and opens full screen.
 - Do not add API keys, a proxy, or a login server. The product is the services' own sites.
-- Every tile may listen. `TileManager` applies the global mute and each tile's own mute. Do not mute a tile by denying its microphone request: the site then reports a blocked microphone. Grant the request, and switch that tile's tracks off when it is muted. Output mute is injected JavaScript, not a reload.
+- Every tile may listen in Grid mode. `TileManager` applies the global mute and each tile's own mute. Do not mute a tile by denying its microphone request: the site then reports a blocked microphone. Grant the request, and switch that tile's tracks off when it is muted. Output mute is injected JavaScript, not a reload. Text mode mutes every tile. Turns mode leaves only the current speaker's microphone and speaker on.
+- Text relay drives the signed-in page: find the composer, type, send, read the assistant message. Locators live in `SiteAdapters`. Do not add a fifth service there, and do not put an API key behind the relay.
 - Leave echo cancellation and noise suppression off in the tile's `getUserMedia` wrapper, and leave the device in normal audio mode. Turning either back on removes the other tiles from the microphone, and the AIs stop hearing each other.
 - Tiles must be able to speak at the same time. Chromium pauses the previous WebView when the next one takes audio focus. `MixingAudioManager` is what stops that. Do not send WebView back to the platform `AudioManager` for focus. The class is compiled against `hidden-stubs/` and is not an ordinary app source, because the SDK hides `AudioManager(Context)`.
 - Do not look for Gemini Live on `gemini.google.com`. Google does not put Live in the web app. The tile can open the Gemini app, and that app cannot be drawn inside the grid.
@@ -57,7 +58,9 @@ When the app binary changes:
 | WebView, account windows, autofill, cookies | `web/TileWebView.kt` |
 | Sign-in screen and the grid | `ui/ConferenceScreen.kt` |
 | Open Chrome or the native app | `web/ChromeSignIn.kt`, `ui/MainActivity.kt` |
-| Mic, tile list, sign-in order, paste a link | `tiles/TileManager.kt` |
+| Mic, tile list, sign-in order, paste a link, mode | `tiles/TileManager.kt` |
+| Text relay adapters and the driver | `relay/SiteAdapter.kt`, `relay/ComposerDriver.kt`, `relay/RelaySession.kt` |
+| Turn order and silence endpoint | `turns/TurnOrder.kt`, `turns/SilenceGate.kt` |
 | Speaker route | `audio/AudioController.kt` |
 | Several tiles speaking at once | `audio/SharedPlayback.kt`, `src/hidden/java/.../MixingAudioManager.java` |
 | Pop-out window | `popout/PopOutActivity.kt`, `popout/FreeformLauncher.kt` |

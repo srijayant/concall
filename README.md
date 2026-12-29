@@ -14,6 +14,8 @@ A conference-call-style Android app that puts **ChatGPT, Gemini, Claude, Grok, a
 - **Pop-out (focus mode).** Any AI tile can be popped out into its own task, which OxygenOS can show as a flexible/freeform window. Stock OxygenOS renders only one flexible window, so popping out a second tile automatically returns the first to the grid. The WebView is *reparented*, not reloaded — the session and any ongoing voice chat continue.
 - **Native apps.** The add-participant sheet can also launch the installed ChatGPT/Gemini/Claude/Grok app in a freeform window (they can never appear inside the grid — OS limitation).
 - **Audio.** Every tile can speak at the same time, and every tile can hear. The microphone is opened with echo cancellation and noise suppression off, so one AI can hear another AI playing on the speaker. The mic icon on a tile stops only that tile. The bottom-bar mic mutes all of them. Mute is done by wrapping `getUserMedia` and by muting media elements, with no page reload.
+- **Text.** The header's Text mode hides the tiles. One typed message is sent to ChatGPT, Gemini, Grok, and Claude, and each reply comes back into the same thread tagged by who sent it.
+- **Turns.** Turns mode lets one tile speak at a time. The order can be rearranged, or shuffled each round. The next speaker waits until the current reply goes quiet.
 
 ## Docs
 
