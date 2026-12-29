@@ -4,9 +4,9 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 2x2 grid of rounded tiles, conference-call style -->
-    <path android:fillColor="#4F8EF7" android:pathData="M30,30 h20 a4,4 0 0 1 4,4 v14 a4,4 0 0 1 -4,4 h-20 a4,4 0 0 1 -4,-4 v-14 a4,4 0 0 1 4,-4 z" />
-    <path android:fillColor="#34C77B" android:pathData="M58,30 h20 a4,4 0 0 1 4,4 v14 a4,4 0 0 1 -4,4 h-20 a4,4 0 0 1 -4,-4 v-14 a4,4 0 0 1 4,-4 z" />
-    <path android:fillColor="#D97757" android:pathData="M30,56 h20 a4,4 0 0 1 4,4 v14 a4,4 0 0 1 -4,4 h-20 a4,4 0 0 1 -4,-4 v-14 a4,4 0 0 1 4,-4 z" />
-    <path android:fillColor="#EEEEEE" android:pathData="M58,56 h20 a4,4 0 0 1 4,4 v14 a4,4 0 0 1 -4,4 h-20 a4,4 0 0 1 -4,-4 v-14 a4,4 0 0 1 4,-4 z" />
+    <!-- Four chat bubbles, one for each AI, meeting in the middle -->
+    <path android:fillColor="#16B88E" android:pathData="M41,29.5H41A11.5,11.5 0 0 1 52.5,41V50A2.5,2.5 0 0 1 50,52.5H41A11.5,11.5 0 0 1 29.5,41V41A11.5,11.5 0 0 1 41,29.5Z" />
+    <path android:fillColor="#4A7DFF" android:pathData="M67,29.5H67A11.5,11.5 0 0 1 78.5,41V41A11.5,11.5 0 0 1 67,52.5H58A2.5,2.5 0 0 1 55.5,50V41A11.5,11.5 0 0 1 67,29.5Z" />
+    <path android:fillColor="#FF7A3D" android:pathData="M41,55.5H50A2.5,2.5 0 0 1 52.5,58V67A11.5,11.5 0 0 1 41,78.5H41A11.5,11.5 0 0 1 29.5,67V67A11.5,11.5 0 0 1 41,55.5Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M58,55.5H67A11.5,11.5 0 0 1 78.5,67V67A11.5,11.5 0 0 1 67,78.5H67A11.5,11.5 0 0 1 55.5,67V58A2.5,2.5 0 0 1 58,55.5Z" />
 </vector>

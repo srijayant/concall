@@ -6,7 +6,7 @@ This is the briefing for anyone changing AI Conference. Read it before editing. 
 
 AI Conference is an Android app for a phone conference with ChatGPT, Gemini, Claude, and Grok, plus the person's own camera. The person talks, or types once, and the AIs answer. There is no backend, no account of our own, and no API key. Each AI is that service's own website, loaded in a WebView on the phone.
 
-The phone this is built for is a OnePlus on OxygenOS. It also has to work on stock Android. Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. The version is in `app/build.gradle.kts`. The current build is **0.2.0** (`versionCode` 10).
+The phone this is built for is a OnePlus on OxygenOS. It also has to work on stock Android. Package `com.aiconference.app`. `minSdk` 26, `targetSdk` 35. The version is in `app/build.gradle.kts`. The current build is **0.2.1** (`versionCode` 11).
 
 The work lives on pull request **#3**, branch `cursor/seamless-login-f230`, based on `cursor/easier-login-4bab`. `main` is still the initial commit. Do not merge, and do not rewrite history: the retired signing key is still in that history, and rewriting it would not un-publish it.
 
@@ -29,7 +29,7 @@ Phone runs, reported by the person:
 Not confirmed:
 
 - Whether the AIs can hear each other after 0.1.7 turned echo cancellation off. The person said they still could not, on the build before that.
-- The group chat, replies to each other, and taking turns. Neither 0.1.8 nor 0.2.0 has been run on a phone. The build machine cannot run an Android emulator: there is no `/dev/kvm`, and software emulation boot-looped.
+- The group chat, replies to each other, and taking turns. No build since 0.1.8 has been run on a phone. The build machine cannot run an Android emulator: there is no `/dev/kvm`, and software emulation boot-looped.
 
 Do not treat a passing unit test as a phone result. Site composers, voice buttons, and playback metering have to be checked on a signed-in phone.
 
