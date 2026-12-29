@@ -2,37 +2,62 @@
 
 These are the failures already paid for. Do not repeat them.
 
-## The phone cannot download the build from the GitHub file page
+## The phone cannot download a build from the GitHub file page
 
-A `.apk` committed to the repo sits in GitHub's malware scan. On a phone that scan hangs and the download never starts. Wrapping the apk in `dist/ai-conference-debug.zip` was necessary and not sufficient: opening that zip from the repository file view still hangs, because the zip contains an apk.
+A `.apk` committed to the repo sits in GitHub's malware scan. On a phone that scan hangs and the download never starts. Wrapping the apk in a zip did not help on the repository file view, because the zip contains an apk. The `raw.githubusercontent.com` URL of that zip did download, and so did a Gofile share page.
 
-What does download:
+Builds are no longer committed at all; the signing section below says why. The **Build** workflow attaches the apk to its run as an artifact. Downloading that artifact on the phone has not been tried. If it fails there, share a build signed with the private key through an upload page instead.
 
-- `https://raw.githubusercontent.com/.../dist/ai-conference-debug.zip` returns `application/zip` directly. Confirmed for 0.1.3, 18,028,487 bytes, zip magic `PK`.
-- A Gofile share page also works on the phone. The 0.1.2 build was installed from one. The 0.1.3 page is linked from the README.
+## Nothing on the phone can lend its login
 
-Tell the user the direct URL. Do not tell them to open the file on github.com.
+"The ChatGPT app is already signed in, use that" is not available to any app. Android keeps each app's session inside that app.
 
-## Google sign-in does not work in a tile
+- Auth Tab and Custom Tabs cannot hand a session back. Those APIs return the redirect URL only for a scheme or host we own, verified with Digital Asset Links. We do not own chatgpt.com, claude.ai, grok.com, or google.com. Changing `redirect_uri` fails Google's client check.
+- Chrome's cookies cannot be read from the app, and should not be.
+- `AccountManager.getAuthToken(account, "weblogin:…")` used to turn the phone's Google account into a signed-in WebView. Google closed that to third-party apps years ago; the returned URL carries `uberauth=WILL_NOT_SIGN_IN`.
+- Passkeys reach a WebView only if the site lists the app in its asset links, or the credential provider trusts the app as a browser. Neither applies.
+- Credential Manager's "Sign in with Google" returns a token for our own client ID. ChatGPT, Claude, and Grok accept tokens for theirs.
 
-Since 2021 Google refuses OAuth in any embedded WebView (`disallowed_useragent`). This app already:
+So the tiles need one sign-in of their own. The design goal is that it is one: a Google account entered once, in a cookie store every tile shares.
 
-- identified as the phone's real Chrome and removed `; wv`
-- stopped sending `X-Requested-With`
-- set client hints
-- injected a fake `window.chrome`
+## Google sign-in in a tile: what the refused build did wrong
 
-Google still blocks the page. A desktop Windows user-agent made the warning worse, not better. Stop tweaking the identity. Cancel the navigation to `accounts.google.com` and `appleid.apple.com`, and leave the email form on screen.
+Builds up to 0.1.3 were refused by Google ("This browser or app may not be secure") and ended up cancelling every navigation to `accounts.google.com`. That build's identity contradicted itself in four ways:
 
-Auth Tab and Custom Tabs cannot hand the session back. Those APIs return the redirect URL only for a scheme or host we own, verified with Digital Asset Links. We do not own chatgpt.com, claude.ai, grok.com, or google.com. Changing `redirect_uri` fails Google's client check. Reading Chrome's cookies from the app is not possible, and should not be attempted.
+- The User-Agent dropped `; wv` and `Version/4.0` but kept the device model and the `Build/…` token. Chrome no longer sends either.
+- The client hints claimed the brand "Google Chrome".
+- A script defined `navigator.webdriver` as an own property of `navigator`. Hiding it that way is itself what automation does.
+- A script invented `window.chrome`, wrapped `getUserMedia`, and replaced `window.open`, on Google's page as on every other.
 
-Gemini has no email login. The working path is a Chrome Custom Tab, where the Google account is already signed in, or the installed Gemini app (`com.google.android.apps.bard`). That session stays in Chrome or in the Gemini app. It does not appear in the tile.
+0.1.4 follows what a WebView-based browser does instead. DuckDuckGo for Android is open source and is a WebView: it sends Chromium's reduced User-Agent (`Linux; Android 10; K`, `Chrome/<major>.0.0.0`), keeps the WebView's own client hints, and swaps only the "Android WebView" brand. `BrowserIdentity` does the same and drops that brand. Published measurements from an Electron browser point the same way: Google passed its honest Chromium identity and rejected the same engine when it claimed to be Google Chrome. No script runs on account pages.
+
+A later phone run signed in to ChatGPT, Gemini, and Claude inside the tiles. Google still scores sign-ins per account and device, so a pass for one person is not a pass for all. That is why the refusal path stays: `LoginUrls.isRefused` catches `/signin/rejected` and the OAuth error page, and the tile offers email, Chrome, or the native app. The build machine has no hardware virtualization; the Android emulator boot-looped under software emulation (API 35 and 36).
+
+If Google still refuses on a phone, the next step is evidence, not another guess: run the app on an emulator with `/dev/kvm`, type a nonexistent address on Google's page, and compare identities. Google checks the browser before it looks the account up, so "Couldn't find your Google Account" means the browser passed and `/signin/rejected` means it did not. Swapping the engine for GeckoView is the fallback after that; it adds tens of megabytes to the apk and means rewriting the mic script as a WebExtension.
+
+## An account chooser needs a real window
+
+Forcing `window.open` into the tile's own WebView loses `window.opener`. A chooser that answers with `postMessage` then has nobody to answer, and the login page waits forever. `onCreateWindow` now returns a second WebView, drawn over the tile.
+
+## A login can finish without a page load
+
+A single-page app can move from its login route to the app with `history.pushState`. `onPageFinished` never fires for that, so the sign-in screen would stay open over a signed-in tile. `doUpdateVisitedHistory` does fire, and the login state is recomputed there too.
 
 ## Email login has to be large, and the link has to come back
 
 Typing a password in a quarter-screen tile fails in practice. The **Sign in** control reparents the same WebView to full screen so autofill can attach. Autofill does not reliably fire in the small cell.
 
-Claude's mail link, opened from Gmail, lands in Chrome. Claude then shows a code for the original browser. The sign-in screen tells the user to type the code, and **Paste sign-in link** loads an `https` URL only if the host is on that service's allow list. Anything else is rejected.
+Claude's mail link, opened from Gmail, lands in Chrome. Claude then shows a code for the original browser. The code can be typed into the page that is still open, and the paste control on the sign-in screen loads an `https` URL only if the host is on that service's allow list. Anything else is rejected. Email is now the fallback for when Google refuses, not the main path.
+
+## A new signing key wipes every login, and a public one gives the app away
+
+Each build machine generated its own debug key, so no build could install over the previous one. The person had to uninstall first, and uninstalling deletes the cookies. Every update meant signing in to everything again.
+
+0.1.4 fixed that the wrong way. It committed `debug.keystore` and its passwords, and this repo is public. Anyone could then sign an apk that Android accepts as an update to the installed app, and that app holds the Google and AI-service sessions. 0.1.4 was also committed as `dist/ai-conference-debug.zip` and uploaded to a Gofile page.
+
+That key is retired. It is still in the git history, so it stays public. The build refuses to sign with it, 0.1.4 must not be installed, and a phone that has 0.1.4 must uninstall it.
+
+The fix that keeps both properties is one private key outside the repo: `keystore.properties` or environment variables on a build machine, repository secrets in GitHub Actions. README.md, "Signing", has the steps. A machine without the key still builds, with its own debug key.
 
 ## Cookies die if they are not flushed
 
@@ -44,7 +69,21 @@ The grid is WebViews in one activity on purpose. That sidesteps the one-flexible
 
 ## Voice
 
-Four open mics plus the speaker means each model hears the others. Only the selected tile may capture. Headphones are the real fix for crosstalk. Output mute is a DOM mute, not `AudioManager` per tile, because the tiles share one audio session.
+On the phone, ChatGPT and Grok could talk, and only one of them was audible at a time. Each WebView asks Android for exclusive audio focus. The next tile to speak pauses the one already talking. Chromium's `AudioFocusDelegate` says two instances cannot hold focus together. `MixingAudioManager` grants each request and does not pass a later loss back to the WebView, so both keep playing and the phone mixes them. A later phone run confirmed the person could hear more than one tile at once.
+
+The single-mic rule also meant the AIs could not hear each other. Every tile may listen now. On the speaker an AI hears the others and itself. Output mute is a DOM mute, not `AudioManager` per tile, because the tiles share one audio session.
+
+Opening every mic was not enough. On the phone the person could hear every tile and talk to every tile, and the tiles still could not hear each other. Voice capture turns on echo cancellation, which subtracts whatever the speaker is playing from the microphone. The other AIs are exactly that sound. The tile's `getUserMedia` wrapper now asks for `echoCancellation: false` and `noiseSuppression: false`. `AudioController` stays in normal mode, because communication mode turns echo cancellation back on. Headphones make this worse, not better: they keep the other voices out of the microphone. Whether the AIs hear each other after that change has not been confirmed on the phone.
+
+## Text relay and turns are not phone-tested
+
+0.1.8 added Text mode and Turns mode. Neither has been run on a phone. A site redesign can hide the composer, and voice that plays only through Web Audio may never produce a playback level. Until a signed-in phone run says otherwise, treat the adapter locators and the silence gate as unproven.
+
+Enforcing the old rule by denying the page's microphone request failed on the phone. Nobody tapped the tile's voice icon first; they pressed the mic button in ChatGPT and Claude, the request was denied, and the sites said "microphone access wasn't granted". The request is granted. Denying it is still the wrong way to mute a tile.
+
+## Gemini Live is not on the website
+
+Google's Android help page says Gemini Live is not available in the Gemini web app. The tile loads `gemini.google.com`, so there is no Live button to turn on. Live stays in the Gemini app, which Android will not draw inside a tile.
 
 ## Other traps
 

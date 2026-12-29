@@ -17,6 +17,9 @@ class AudioController(context: Context) {
         private set
 
     fun applyDefaultRouting() {
+        // Normal mode, not communication mode. Communication mode turns on
+        // echo cancellation, which removes the other tiles from the microphone.
+        audioManager.mode = AudioManager.MODE_NORMAL
         setSpeaker(true)
     }
 
@@ -48,5 +51,6 @@ class AudioController(context: Context) {
             @Suppress("DEPRECATION")
             audioManager.isSpeakerphoneOn = false
         }
+        audioManager.mode = AudioManager.MODE_NORMAL
     }
 }

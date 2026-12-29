@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Message
@@ -19,44 +20,73 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.ContextCompat
-import androidx.webkit.UserAgentMetadata
-import androidx.webkit.WebSettingsCompat
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.aiconference.app.tiles.AiService
 import com.aiconference.app.tiles.Tile
 
 /**
  * Creates and configures the WebView backing one AI tile.
  *
- * Navigation never leaves the tile. The WebView is disguised as the device's
- * real Chrome (UA + client hints) so email/password login works. Google's
- * "Sign in with Google" button is still blocked by Google policy in any
- * WebView — we detect that page and the UI offers Back + email instead.
+ * Every tile uses the same cookie store, so one Google sign-in serves all of
+ * them. Account pages (Google, Apple, Microsoft) load untouched: the tile's
+ * script is only added on the service's own hosts, and a page that opens a
+ * window of its own gets a real one, so an account chooser can hand its
+ * result back to the page that opened it.
  */
 object TileWebViewFactory {
 
-    interface MicArbiter {
-        fun mayCaptureAudio(tileId: String): Boolean
+    interface Host {
+        /** The page is getting the microphone: the person pressed its mic button. */
+        fun onMicRequested(tileId: String)
+
+        /** Ask Android for the microphone, then call [done] whatever the answer. */
+        fun requestMicPermission(done: () -> Unit)
+
         fun onPageReady(tileId: String)
+
+        /** The full-screen sign-in reached the product. */
+        fun onSignedIn(tileId: String)
+
+        fun onPopupOpened(tileId: String, popup: WebView)
+        fun onPopupPage(tileId: String, url: String)
+        fun onPopupClosed(tileId: String, popup: WebView)
     }
 
     const val INIT_SCRIPT = """
         (function() {
-          if (window.__aiconfInit) return;
+          if (!window.__aiconfInit) {
           window.__aiconfInit = true;
-
-          try {
-            Object.defineProperty(navigator, 'webdriver', { get: function() { return undefined; } });
-          } catch (e) {}
-          window.chrome = window.chrome || { runtime: {}, app: {}, csi: function() {}, loadTimes: function() {} };
 
           window.__aiconfStreams = [];
           window.__aiconfOutputOn = true;
           if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
             var orig = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+            // Echo cancellation subtracts the speaker from the microphone.
+            // That is right for a phone call, and it is why one AI cannot
+            // hear another AI playing out loud. Ask for the room instead.
+            function roomMic(c) {
+              var next = {};
+              if (c) { for (var k in c) next[k] = c[k]; }
+              if (next.audio === undefined || next.audio === false) return next;
+              var spec = next.audio === true ? {} : next.audio;
+              var copy = {};
+              for (var key in spec) copy[key] = spec[key];
+              copy.echoCancellation = false;
+              copy.noiseSuppression = false;
+              next.audio = copy;
+              return next;
+            }
             navigator.mediaDevices.getUserMedia = function(c) {
-              return orig(c).then(function(s) {
+              var requested = c;
+              return orig(roomMic(c)).catch(function() { return orig(requested); }).then(function(s) {
                 window.__aiconfStreams.push(s);
+                s.getAudioTracks().forEach(function(t) {
+                  if (t.applyConstraints) {
+                    t.applyConstraints({ echoCancellation: false, noiseSuppression: false });
+                  }
+                });
                 if (window.__aiconfMicOn === false) {
                   s.getAudioTracks().forEach(function(t) { t.enabled = false; });
                 }
@@ -82,40 +112,197 @@ object TileWebViewFactory {
             if (!window.__aiconfOutputOn) applyOutput(document);
           }).observe(document.documentElement, { childList: true, subtree: true });
 
-          window.open = function(url) {
-            if (url) window.location.href = url;
-            return window;
-          };
           document.addEventListener('click', function(e) {
             var a = e.target && e.target.closest ? e.target.closest('a') : null;
             if (a && a.target === '_blank') a.target = '_self';
           }, true);
+          }
+
+          // Playback level for turn-taking. A media element can be metered
+          // with captureStream. Voice that plays only through Web Audio
+          // never shows up here, and the turn then waits instead of guessing.
+          window.__aiconfReadLevel = function() {
+            var peak = 0;
+            var els = document.querySelectorAll('audio,video');
+            for (var i = 0; i < els.length; i++) {
+              var el = els[i];
+              try {
+                if (!el.__aiconfMeter) {
+                  var stream = el.captureStream ? el.captureStream() : (el.mozCaptureStream ? el.mozCaptureStream() : null);
+                  if (!stream || !stream.getAudioTracks().length) continue;
+                  var ctx = window.__aiconfMeterCtx || (window.__aiconfMeterCtx = new (window.AudioContext || window.webkitAudioContext)());
+                  var src = ctx.createMediaStreamSource(stream);
+                  var analyser = ctx.createAnalyser();
+                  analyser.fftSize = 512;
+                  src.connect(analyser);
+                  el.__aiconfMeter = analyser;
+                }
+                var data = new Uint8Array(el.__aiconfMeter.fftSize);
+                el.__aiconfMeter.getByteTimeDomainData(data);
+                var sum = 0;
+                for (var j = 0; j < data.length; j++) {
+                  var v = (data[j] - 128) / 128;
+                  sum += v * v;
+                }
+                var rms = Math.sqrt(sum / data.length);
+                if (rms > peak) peak = rms;
+              } catch (e) {}
+            }
+            return peak;
+          };
         })();
     """
 
-    @SuppressLint("SetJavaScriptEnabled")
-    fun create(appContext: Context, tile: Tile, arbiter: MicArbiter): WebView {
-        val service = requireNotNull(tile.service) { "Only web tiles own a WebView" }
-        val webView = WebView(MutableContextWrapper(appContext))
+    private const val GOOGLE_COOKIE_URL = "https://accounts.google.com"
 
+    /** Builds before 0.1.4 kept one WebView profile per service. Their data is unreachable now. */
+    fun dropLegacyProfiles() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        runCatching {
+            val store = ProfileStore.getInstance()
+            val legacy = AiService.entries.map { "tile-${it.name}" }
+            store.allProfileNames.filter { it in legacy }.forEach { name ->
+                runCatching { store.deleteProfile(name) }
+            }
+        }
+    }
+
+    fun googleSignedIn(): Boolean = runCatching {
+        LoginUrls.hasGoogleSession(CookieManager.getInstance().getCookie(GOOGLE_COOKIE_URL))
+    }.getOrDefault(false)
+
+    fun create(appContext: Context, tile: Tile, host: Host): WebView {
+        val service = requireNotNull(tile.service) { "Only web tiles own a WebView" }
+        val webView = newWebView(appContext, multipleWindows = true)
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(webView, INIT_SCRIPT, scriptOrigins(service))
+            }
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                intercept(view, Uri.parse(url))
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame) return false
+                return intercept(view, request.url)
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                applyLoginState(view, tile, url, settled = false, host = host)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                // Single-page apps finish a login without a page load.
+                applyLoginState(view, tile, url, settled = true, host = host)
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (LoginUrls.isServicePage(service, url)) view.evaluateJavascript(INIT_SCRIPT, null)
+                applyLoginState(view, tile, url, settled = true, host = host)
+                host.onPageReady(tile.id)
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val wantsMic = PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
+                if (wantsMic && !holds(webView.context, Manifest.permission.RECORD_AUDIO)) {
+                    host.requestMicPermission { answer(request) }
+                } else {
+                    answer(request)
+                }
+            }
+
+            private fun answer(request: PermissionRequest) {
+                val ctx = webView.context
+                val granted = request.resources.filter { res ->
+                    when (res) {
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> holds(ctx, Manifest.permission.CAMERA)
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> holds(ctx, Manifest.permission.RECORD_AUDIO)
+                        else -> false
+                    }
+                }
+                // Refusing the page here would make it report a blocked
+                // microphone. The tile becomes the one being talked to
+                // instead, and every other tile's tracks are switched off.
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in granted) host.onMicRequested(tile.id)
+                // The page may have gone away while Android was asking.
+                runCatching {
+                    if (granted.isEmpty()) request.deny() else request.grant(granted.toTypedArray())
+                }
+            }
+
+            override fun onCreateWindow(
+                view: WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message,
+            ): Boolean {
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                val popup = createPopup(appContext, tile, host)
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                host.onPopupOpened(tile.id, popup)
+                return true
+            }
+        }
+
+        webView.setDownloadListener { _, _, _, _, _ -> }
+
+        // A saved session redirects the login page straight into the app.
+        webView.loadUrl(service.emailLoginUrl ?: service.url)
+        return webView
+    }
+
+    /**
+     * A window the page opened itself, usually an account chooser. It keeps
+     * `window.opener`, which is how the chooser returns its answer.
+     */
+    private fun createPopup(appContext: Context, tile: Tile, host: Host): WebView {
+        val popup = newWebView(appContext, multipleWindows = false)
+        popup.webViewClient = object : WebViewClient() {
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                intercept(view, Uri.parse(url))
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame) return false
+                return intercept(view, request.url)
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                url?.let { host.onPopupPage(tile.id, it) }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                url?.let { host.onPopupPage(tile.id, it) }
+            }
+        }
+        popup.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView) {
+                host.onPopupClosed(tile.id, window)
+            }
+        }
+        popup.setDownloadListener { _, _, _, _, _ -> }
+        return popup
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun newWebView(appContext: Context, multipleWindows: Boolean): WebView {
+        val webView = WebView(MutableContextWrapper(appContext))
         webView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            runCatching {
-                androidx.webkit.ProfileStore.getInstance()
-                    .getOrCreateProfile("tile-${service.name}")
-                    .let { WebViewCompat.setProfile(webView, it.name) }
-            }
-        }
-
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            setSupportMultipleWindows(false)
+            setSupportMultipleWindows(multipleWindows)
             javaScriptCanOpenWindowsAutomatically = false
             loadWithOverviewMode = true
             useWideViewPort = true
@@ -126,182 +313,47 @@ object TileWebViewFactory {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
         }
-        applyChromeIdentity(webView)
-
+        BrowserIdentity.apply(webView.settings, WebSettings.getDefaultUserAgent(appContext))
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            runCatching {
-                WebViewCompat.addDocumentStartJavaScript(webView, INIT_SCRIPT, setOf("*"))
-            }
-        }
-
-        webView.webViewClient = object : WebViewClient() {
-            @Deprecated("Deprecated in Java")
-            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
-                intercept(view, Uri.parse(url), tile)
-
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (!request.isForMainFrame) return false
-                return intercept(view, request.url, tile)
-            }
-
-            override fun onPageFinished(view: WebView, url: String?) {
-                view.evaluateJavascript(INIT_SCRIPT, null)
-                applyLoginState(view, tile, url)
-                arbiter.onPageReady(tile.id)
-            }
-        }
-
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onPermissionRequest(request: PermissionRequest) {
-                val ctx = webView.context
-                val granted = request.resources.filter { res ->
-                    when (res) {
-                        PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
-                            ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) ==
-                                PackageManager.PERMISSION_GRANTED
-                        PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
-                            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
-                                PackageManager.PERMISSION_GRANTED &&
-                                arbiter.mayCaptureAudio(tile.id)
-                        else -> false
-                    }
-                }
-                if (granted.isEmpty()) request.deny() else request.grant(granted.toTypedArray())
-            }
-
-            override fun onCreateWindow(
-                view: WebView,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message,
-            ): Boolean {
-                val transport = resultMsg.obj as WebView.WebViewTransport
-                val temp = WebView(view.context)
-                temp.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(
-                        v: WebView,
-                        request: WebResourceRequest,
-                    ): Boolean {
-                        intercept(view, request.url, tile)
-                        return true
-                    }
-                }
-                transport.webView = temp
-                resultMsg.sendToTarget()
-                return true
-            }
-        }
-
-        webView.setDownloadListener { _, _, _, _, _ -> }
-
-        // Email login first. A saved session redirects straight into the app.
-        webView.loadUrl(service.emailLoginUrl ?: service.url)
         return webView
     }
 
-    /**
-     * Look like the phone's real Chrome, not a WebView and not a fake
-     * Windows desktop. Google's "browser may not be secure" triggers hard
-     * on UA mismatch (our previous desktop UA) and on the "; wv" token.
-     */
-    private fun applyChromeIdentity(webView: WebView) {
-        val defaultUa = WebSettings.getDefaultUserAgent(webView.context)
-        val ua = defaultUa
-            .replace("; wv", "")
-            .replace(Regex("Version/\\d+\\.\\d+ "), "")
-        webView.settings.userAgentString = ua
+    private fun holds(context: Context, permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-            runCatching {
-                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(webView.settings, emptySet())
-            }
-        }
+    private fun scriptOrigins(service: AiService): Set<String> =
+        service.appHosts.flatMap { listOf("https://$it", "https://*.$it") }.toSet()
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
-            val chrome = Regex("Chrome/([\\d.]+)").find(ua)?.groupValues?.get(1) ?: "131.0.0.0"
-            fun brand(name: String, full: String) = UserAgentMetadata.BrandVersion.Builder()
-                .setBrand(name)
-                .setMajorVersion(full.substringBefore('.'))
-                .setFullVersion(full)
-                .build()
-            runCatching {
-                WebSettingsCompat.setUserAgentMetadata(
-                    webView.settings,
-                    UserAgentMetadata.Builder()
-                        .setBrandVersionList(
-                            listOf(
-                                brand("Google Chrome", chrome),
-                                brand("Chromium", chrome),
-                                brand("Not_A Brand", "8.0.0.0"),
-                            )
-                        )
-                        .setFullVersion(chrome)
-                        .setPlatform("Android")
-                        .setPlatformVersion(Build.VERSION.RELEASE ?: "14")
-                        .setArchitecture("arm")
-                        .setModel(Build.MODEL.orEmpty())
-                        .setMobile(true)
-                        .setBitness(64)
-                        .setWow64(false)
-                        .build(),
-                )
-            }
-        }
-    }
-
-    private fun applyLoginState(view: WebView, tile: Tile, url: String?) {
+    private fun applyLoginState(view: WebView, tile: Tile, url: String?, settled: Boolean, host: Host) {
         val service = tile.service
-        if (service == null || url.isNullOrBlank()) return
-        val blocked = LoginUrls.isBlocked(url)
-        tile.loginBlocked = blocked
-        tile.onLoginPage = LoginUrls.isLoginPage(service, url)
-        if (tile.signingIn && (tile.onLoginPage || blocked)) {
-            tile.sawLoginDuringSignIn = true
-        }
-        if (LoginUrls.shouldReturnToGrid(tile.signingIn, tile.sawLoginDuringSignIn, service, url)) {
+        if (service == null || url.isNullOrBlank() || url == "about:blank") return
+        val google = googleSignedIn()
+        // A refusal shown in the account window stays until that window closes.
+        if (!tile.popupOpen) tile.loginRefused = LoginUrls.isRefused(url)
+        tile.onLoginPage = LoginUrls.isLoginPage(service, url, google)
+        if (tile.signingIn && tile.onLoginPage) tile.sawLoginDuringSignIn = true
+        if (settled &&
+            LoginUrls.shouldReturnToGrid(tile.signingIn, tile.sawLoginDuringSignIn, service, url, google)
+        ) {
             // Detach the WebView only after this callback returns.
-            view.post {
-                if (!tile.signingIn) return@post
-                tile.signingIn = false
-                tile.sawLoginDuringSignIn = false
-                tile.loginBlocked = false
-                flushCookies()
-            }
+            view.post { host.onSignedIn(tile.id) }
         }
     }
 
-    private fun intercept(view: WebView, uri: Uri, tile: Tile): Boolean {
-        val scheme = uri.scheme?.lowercase() ?: return true
-        when (scheme) {
-            "http", "https" -> {
-                val url = uri.toString()
-                if (LoginUrls.isBlocked(url)) {
-                    // Leave the email form in place. Google's page cannot succeed here.
-                    tile.loginBlocked = true
-                    if (tile.signingIn) tile.sawLoginDuringSignIn = true
-                    return true
-                }
-                tile.loginBlocked = false
-                tile.service?.let { tile.onLoginPage = LoginUrls.isLoginPage(it, url) }
-                return false
-            }
-            "about", "javascript", "blob", "data" -> return false
+    private fun intercept(view: WebView, uri: Uri): Boolean =
+        when (uri.scheme?.lowercase()) {
+            "http", "https", "about", "javascript", "blob", "data" -> false
             "intent" -> {
                 rewriteIntent(uri.toString())?.let { view.loadUrl(it) }
-                return true
+                true
             }
             "android-app" -> {
                 rewriteAndroidApp(uri)?.let { view.loadUrl(it) }
-                return true
+                true
             }
-            else -> return true
+            else -> true
         }
-    }
-
-    fun isBlockedLoginUrl(url: String?): Boolean = url?.let { LoginUrls.isBlocked(it) } == true
 
     fun flushCookies() {
         runCatching { CookieManager.getInstance().flush() }
@@ -327,11 +379,44 @@ object TileWebViewFactory {
         return null
     }
 
-    fun setMicEnabled(webView: WebView, enabled: Boolean) {
+    fun setMicEnabled(webView: WebView, service: AiService, enabled: Boolean) {
+        if (!LoginUrls.isServicePage(service, webView.url)) return
         webView.evaluateJavascript("window.__aiconfSetMic && window.__aiconfSetMic($enabled);", null)
     }
 
-    fun setOutputEnabled(webView: WebView, enabled: Boolean) {
+    fun setOutputEnabled(webView: WebView, service: AiService, enabled: Boolean) {
+        if (!LoginUrls.isServicePage(service, webView.url)) return
         webView.evaluateJavascript("window.__aiconfSetOutput && window.__aiconfSetOutput($enabled);", null)
+    }
+
+    /** Best effort. Each site names its voice button differently, and some hide it. */
+    fun startVoice(webView: WebView, service: AiService) {
+        if (!LoginUrls.isServicePage(service, webView.url)) return
+        webView.evaluateJavascript(
+            """
+            (function() {
+              var nodes = document.querySelectorAll('button,[role="button"]');
+              for (var i = 0; i < nodes.length; i++) {
+                var label = ((nodes[i].getAttribute('aria-label') || '') + ' ' + (nodes[i].textContent || '')).toLowerCase();
+                if (/voice|talk|live|dictat/.test(label) && !/stop|end|mute/.test(label)) {
+                  nodes[i].click();
+                  return true;
+                }
+              }
+              return false;
+            })();
+            """.trimIndent(),
+            null,
+        )
+    }
+
+    fun readLevel(webView: WebView, service: AiService, done: (Float) -> Unit) {
+        if (!LoginUrls.isServicePage(service, webView.url)) {
+            done(0f)
+            return
+        }
+        webView.evaluateJavascript("window.__aiconfReadLevel ? window.__aiconfReadLevel() : 0") { raw ->
+            done(raw?.toFloatOrNull() ?: 0f)
+        }
     }
 }
