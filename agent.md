@@ -37,7 +37,7 @@ When the app binary changes:
 - Google can still refuse. `LoginUrls.isRefused` detects it, and the tile then offers email, Chrome, or the native app. Keep that fallback working.
 - Do not put another app inside a tile. Android will not embed a foreign window. `FreeformLauncher` can only ask for a freeform window, and OxygenOS usually ignores that and opens full screen.
 - Do not add API keys, a proxy, or a login server. The product is the services' own sites.
-- One microphone at a time. `TileManager` is the arbiter. Output mute is injected JavaScript, not a reload.
+- One microphone at a time. `TileManager` is the arbiter. Do not enforce it by denying a page's microphone request: the site then reports a blocked microphone. Grant it, make that tile the active one, and switch the other tiles' tracks off. Output mute is injected JavaScript, not a reload.
 - The WebView for a tile is one object, pooled in `TileManager` and reparented by `WebViewHost`. Do not create a second WebView to "refresh" a session.
 - Do not destroy or detach a WebView inside `onPageFinished`. Post that work.
 - Call `CookieManager.flush()` when sign-in ends and in `MainActivity.onPause`. Without the flush, a process kill drops the login.

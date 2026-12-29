@@ -37,9 +37,39 @@ class MainActivity : ComponentActivity() {
             CallGridService.start(this)
         }
 
+    /** Pages waiting for Android's answer about the microphone. */
+    private val micWaiters = mutableListOf<() -> Unit>()
+
+    private val micPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            refreshPermissionState()
+            if (granted) {
+                CallGridService.start(this)
+            } else {
+                Toast.makeText(
+                    this,
+                    "Allow the microphone for AI Conference in Android Settings",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            answerMicWaiters()
+        }
+
+    private val askForMic: (() -> Unit) -> Unit = { done ->
+        micWaiters += done
+        if (micWaiters.size == 1) micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun answerMicWaiters() {
+        val waiting = micWaiters.toList()
+        micWaiters.clear()
+        waiting.forEach { it() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val manager = ConferenceApp.tileManager(this)
+        manager.micPermissionRequester = askForMic
         audio = AudioController(this)
         audio.applyDefaultRouting()
         refreshPermissionState()
@@ -74,6 +104,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        val manager = ConferenceApp.tileManager(this)
+        if (manager.micPermissionRequester === askForMic) manager.micPermissionRequester = null
+        answerMicWaiters()
         if (isFinishing) {
             audio.release()
             CallGridService.stop(this)

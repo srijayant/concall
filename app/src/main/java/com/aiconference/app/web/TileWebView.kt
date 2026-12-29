@@ -38,7 +38,12 @@ import com.aiconference.app.tiles.Tile
 object TileWebViewFactory {
 
     interface Host {
-        fun mayCaptureAudio(tileId: String): Boolean
+        /** The page is getting the microphone: the person pressed its mic button. */
+        fun onMicRequested(tileId: String)
+
+        /** Ask Android for the microphone, then call [done] whatever the answer. */
+        fun requestMicPermission(done: () -> Unit)
+
         fun onPageReady(tileId: String)
 
         /** The full-screen sign-in reached the product. */
@@ -149,20 +154,31 @@ object TileWebViewFactory {
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
+                val wantsMic = PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
+                if (wantsMic && !holds(webView.context, Manifest.permission.RECORD_AUDIO)) {
+                    host.requestMicPermission { answer(request) }
+                } else {
+                    answer(request)
+                }
+            }
+
+            private fun answer(request: PermissionRequest) {
                 val ctx = webView.context
                 val granted = request.resources.filter { res ->
                     when (res) {
-                        PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
-                            ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) ==
-                                PackageManager.PERMISSION_GRANTED
-                        PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
-                            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
-                                PackageManager.PERMISSION_GRANTED &&
-                                host.mayCaptureAudio(tile.id)
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> holds(ctx, Manifest.permission.CAMERA)
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> holds(ctx, Manifest.permission.RECORD_AUDIO)
                         else -> false
                     }
                 }
-                if (granted.isEmpty()) request.deny() else request.grant(granted.toTypedArray())
+                // Refusing the page here would make it report a blocked
+                // microphone. The tile becomes the one being talked to
+                // instead, and every other tile's tracks are switched off.
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in granted) host.onMicRequested(tile.id)
+                // The page may have gone away while Android was asking.
+                runCatching {
+                    if (granted.isEmpty()) request.deny() else request.grant(granted.toTypedArray())
+                }
             }
 
             override fun onCreateWindow(
@@ -247,6 +263,9 @@ object TileWebViewFactory {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         return webView
     }
+
+    private fun holds(context: Context, permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
     private fun scriptOrigins(service: AiService): Set<String> =
         service.appHosts.flatMap { listOf("https://$it", "https://*.$it") }.toSet()

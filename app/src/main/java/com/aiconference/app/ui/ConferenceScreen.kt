@@ -130,7 +130,7 @@ private fun HeaderBar(manager: TileManager) {
             text = when {
                 !manager.micOpen -> "Mic muted"
                 talking != null -> "Talking to $talking"
-                else -> "Tap a tile's voice icon to talk"
+                else -> "Press a tile's mic button to talk"
             },
             color = Color(0xFF9A9AA5),
             style = MaterialTheme.typography.bodySmall,

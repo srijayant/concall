@@ -19,7 +19,8 @@ import java.util.UUID
  * Mic policy: at most ONE web tile holds a live microphone at a time
  * ("talking to"). Everything plays audio out through the shared app session,
  * so all participants are heard; the single-mic rule prevents four voice
- * modes from capturing each other's speech through the speaker.
+ * modes from capturing each other's speech through the speaker. Pressing a
+ * page's own mic button makes that tile the live one.
  */
 class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
@@ -36,6 +37,9 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     /** Global user mute (push-to-talk off). Applies on top of the active tile. */
     var micOpen by mutableStateOf(true)
         private set
+
+    /** Set by the activity on screen. Asks Android for the microphone, then calls back. */
+    var micPermissionRequester: ((done: () -> Unit) -> Unit)? = null
 
     private val webViews = HashMap<String, WebView>()
 
@@ -198,7 +202,13 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
 
     // ---- TileWebViewFactory.Host ----
 
-    override fun mayCaptureAudio(tileId: String): Boolean = tileId == activeMicTileId
+    override fun onMicRequested(tileId: String) {
+        if (activeMicTileId != tileId) setActiveMicTile(tileId)
+    }
+
+    override fun requestMicPermission(done: () -> Unit) {
+        micPermissionRequester?.invoke(done) ?: done()
+    }
 
     override fun onPageReady(tileId: String) {
         val tile = tileById(tileId) ?: return

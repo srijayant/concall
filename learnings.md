@@ -69,7 +69,10 @@ The grid is WebViews in one activity on purpose. That sidesteps the one-flexible
 
 ## Voice
 
-Four open mics plus the speaker means each model hears the others. Only the selected tile may capture. Headphones are the real fix for crosstalk. Output mute is a DOM mute, not `AudioManager` per tile, because the tiles share one audio session.
+Four open mics plus the speaker means each model hears the others. Only one tile may capture.
+
+Enforcing that by denying the page's microphone request failed on the phone. Nobody tapped the tile's voice icon first; they pressed the mic button in ChatGPT and Claude, the request was denied, and the sites said "microphone access wasn't granted". The request is now granted and selects that tile. The other tiles are silenced by switching their audio tracks off.
+ Headphones are the real fix for crosstalk. Output mute is a DOM mute, not `AudioManager` per tile, because the tiles share one audio session.
 
 ## Other traps
 
