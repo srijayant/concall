@@ -31,7 +31,7 @@ Builds up to 0.1.3 were refused by Google ("This browser or app may not be secur
 
 0.1.4 follows what a WebView-based browser does instead. DuckDuckGo for Android is open source and is a WebView: it sends Chromium's reduced User-Agent (`Linux; Android 10; K`, `Chrome/<major>.0.0.0`), keeps the WebView's own client hints, and swaps only the "Android WebView" brand. `BrowserIdentity` does the same and drops that brand. Published measurements from an Electron browser point the same way: Google passed its honest Chromium identity and rejected the same engine when it claimed to be Google Chrome. No script runs on account pages.
 
-This has not been run on a phone. The build machine has no hardware virtualization; the Android emulator boot-looped under software emulation (API 35 and 36). Google also scores sign-ins per account and device, so a pass for one person is not a pass for all. That is why the refusal path stays: `LoginUrls.isRefused` catches `/signin/rejected` and the OAuth error page, and the tile offers email, Chrome, or the native app.
+A later phone run signed in to ChatGPT, Gemini, and Claude inside the tiles. Google still scores sign-ins per account and device, so a pass for one person is not a pass for all. That is why the refusal path stays: `LoginUrls.isRefused` catches `/signin/rejected` and the OAuth error page, and the tile offers email, Chrome, or the native app. The build machine has no hardware virtualization; the Android emulator boot-looped under software emulation (API 35 and 36).
 
 If Google still refuses on a phone, the next step is evidence, not another guess: run the app on an emulator with `/dev/kvm`, type a nonexistent address on Google's page, and compare identities. Google checks the browser before it looks the account up, so "Couldn't find your Google Account" means the browser passed and `/signin/rejected` means it did not. Swapping the engine for GeckoView is the fallback after that; it adds tens of megabytes to the apk and means rewriting the mic script as a WebExtension.
 
@@ -73,7 +73,11 @@ On the phone, ChatGPT and Grok could talk, and only one of them was audible at a
 
 The single-mic rule also meant the AIs could not hear each other. Every tile may listen now. On the speaker an AI hears the others and itself. Output mute is a DOM mute, not `AudioManager` per tile, because the tiles share one audio session.
 
-Opening every mic was not enough. On the phone the person could hear every tile and talk to every tile, and the tiles still could not hear each other. Voice capture turns on echo cancellation, which subtracts whatever the speaker is playing from the microphone. The other AIs are exactly that sound. The tile's `getUserMedia` wrapper now asks for `echoCancellation: false` and `noiseSuppression: false`. `AudioController` stays in normal mode, because communication mode turns echo cancellation back on. Headphones make this worse, not better: they keep the other voices out of the microphone.
+Opening every mic was not enough. On the phone the person could hear every tile and talk to every tile, and the tiles still could not hear each other. Voice capture turns on echo cancellation, which subtracts whatever the speaker is playing from the microphone. The other AIs are exactly that sound. The tile's `getUserMedia` wrapper now asks for `echoCancellation: false` and `noiseSuppression: false`. `AudioController` stays in normal mode, because communication mode turns echo cancellation back on. Headphones make this worse, not better: they keep the other voices out of the microphone. Whether the AIs hear each other after that change has not been confirmed on the phone.
+
+## Text relay and turns are not phone-tested
+
+0.1.8 added Text mode and Turns mode. Neither has been run on a phone. A site redesign can hide the composer, and voice that plays only through Web Audio may never produce a playback level. Until a signed-in phone run says otherwise, treat the adapter locators and the silence gate as unproven.
 
 Enforcing the old rule by denying the page's microphone request failed on the phone. Nobody tapped the tile's voice icon first; they pressed the mic button in ChatGPT and Claude, the request was denied, and the sites said "microphone access wasn't granted". The request is granted. Denying it is still the wrong way to mute a tile.
 

@@ -19,7 +19,7 @@ A conference-call-style Android app that puts **ChatGPT, Gemini, Claude, Grok, a
 
 ## Docs
 
-- [agent.md](agent.md) — how to change this repo without repeating old mistakes
+- [agent.md](agent.md) — the full briefing: what the app is for, what the phone has shown, and how to change it
 - [claud.md](claud.md) — the Claude tile, and notes for a Claude coding session
 - [architecture.md](architecture.md) — how the grid, WebViews, audio, and sign-in fit together
 - [learnings.md](learnings.md) — what already failed, and what to do instead
