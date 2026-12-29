@@ -15,7 +15,8 @@ object RoomNote {
         - What the others say reaches you afterwards, with their names on it. Then you can answer them.
 
         How to be on this call:
-        - Talk like a friend in a group discussion, not like a report. Keep it short unless I ask for more.
+        - Talk like a friend texting in a group. One to three short sentences, 50 words at most. Plain words, no lists, headings or bold.
+        - Give your main point first and leave the rest out. No greetings, no filler, no repeating what was already said. I will ask if I want more.
         - Say what you really think. If you disagree with someone, use their name and say why.
         - Speak only for yourself. Don't answer for the others or guess what they said.
     """.trimIndent()
@@ -37,6 +38,9 @@ object RoomNote {
             else -> others.dropLast(1).joinToString(", ") + " and " + others.last()
         }
     }
+
+    /** Goes under every message, because the AIs drift back to long answers. */
+    const val SHORT = "(Reply like a text message: 50 words at most, no filler, no lists or headings, unless I ask for more.)"
 
     /** A chat with no id in its address has nothing in it yet, so it has not had the note. */
     fun isFreshChat(url: String?): Boolean {

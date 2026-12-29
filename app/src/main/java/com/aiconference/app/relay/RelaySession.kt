@@ -82,6 +82,7 @@ class RelaySession(
         private var startedAt = 0L
         private var lastText = ""
         private var lastChangeAt = 0L
+        private var sawBusy = false
 
         fun start() = run(ComposerDriver.beforeScript(adapter, text)) { result ->
             result?.let { before = it.toString() }
@@ -143,10 +144,12 @@ class RelaySession(
                     lastText = answer
                     lastChangeAt = now
                 }
+                if (busy) sawBusy = true
                 val quiet = now - lastChangeAt
+                val settled = if (sawBusy) STABLE_MS else STABLE_UNSURE_MS
                 val outOfTime = now - startedAt >= MAX_WAIT_MS || (!busy && quiet >= GIVE_UP_MS)
                 when {
-                    answer.isNotBlank() && !busy && quiet >= STABLE_MS -> finish(RelayOutcome.Answered(answer))
+                    answer.isNotBlank() && !busy && quiet >= settled -> finish(RelayOutcome.Answered(answer))
                     outOfTime && answer.isNotBlank() -> finish(RelayOutcome.Answered(answer))
                     outOfTime -> fail("$name got the message, but I couldn’t read an answer.")
                     else -> poll()
@@ -186,6 +189,8 @@ class RelaySession(
         private const val MAX_STEPS_LOADING = 30
         private const val POLL_MS = 500L
         private const val STABLE_MS = 1500L
+        /** The page never showed that it was writing, so a pause could be a pause. */
+        private const val STABLE_UNSURE_MS = 4000L
         /** Nothing new and no sign of writing for this long means there is nothing to wait for. */
         private const val GIVE_UP_MS = 45_000L
         private const val MAX_WAIT_MS = 300_000L

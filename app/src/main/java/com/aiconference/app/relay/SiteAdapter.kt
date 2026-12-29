@@ -41,18 +41,30 @@ object SiteAdapters {
             "button[aria-label='Send message']",
         ),
         assistantMessages = listOf(
-            "[data-message-author-role='assistant']",
-            "[data-conversation-role='assistant']",
+            // Several versions of the page are in use at once. Never match [data-conversation-role]:
+            // it sits on a hidden heading that only says "ChatGPT said:".
+            "[data-turn-response='answer'] [data-response-body]",
             "[data-chatgpt-selection-message-id]",
+            "[data-message-role='assistant'] [data-assistant-markdown-root]",
+            "[data-message-author-role='assistant']",
+            "[data-markdown-text-style='assistant-message']:not([data-markdown-text-tone='tertiary'])",
         ),
         userMessages = listOf(
-            "[data-message-author-role='user']",
             "[data-user-message-bubble]",
-            "[data-conversation-role='user']",
+            "[data-message-role='user']",
+            "[data-message-author-role='user']",
         ),
         busySignals = listOf(
-            "button[aria-label='Stop generating']",
+            "button[data-stop-generating]",
             "button[data-testid='stop-button']",
+            "button[data-testid='composer-stop-button']",
+            "button[aria-label='Stop generating']",
+        ),
+        notTheAnswer = listOf(
+            "[data-message-attribution]",
+            "[data-conversation-role]",
+            "[data-markdown-text-tone='tertiary']",
+            ".turn-action-controls",
         ),
         blocker = "ChatGPT's composer id and send button change without notice. A login wall or a voice screen hides the text composer.",
     )
@@ -138,6 +150,11 @@ object SiteAdapters {
         busySignals = listOf(
             "button[aria-label='Stop response']",
             "[data-is-streaming='true']",
+        ),
+        // The line that says what Claude is thinking about is not its answer.
+        notTheAnswer = listOf(
+            "[data-cds='TurnStatus']",
+            "[data-testid='message-actions']",
         ),
         blocker = "The adapter talks to whichever Claude model the signed-in chat already has. It does not switch the model to Claude 4, because that picker is not a stable control.",
     )

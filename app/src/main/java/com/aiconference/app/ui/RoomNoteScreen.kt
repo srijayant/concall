@@ -31,7 +31,7 @@ fun RoomNoteScreen(saved: String, onBack: () -> Unit, onSave: (String) -> Unit) 
         PageHeader("Group note", onBack)
         Text(
             "Each AI reads this before your first message, and again if you change it or start a new chat. " +
-                "${RoomNote.YOU} and ${RoomNote.OTHERS} turn into names. Leave it empty to send nothing.",
+                "${RoomNote.YOU} and ${RoomNote.OTHERS} turn into names. Leave it empty to skip it.",
             color = Look.Quiet,
             fontSize = 15.sp,
             modifier = Modifier.padding(horizontal = 20.dp),

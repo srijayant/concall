@@ -89,6 +89,10 @@ The first relay typed and looked for the send button in one script. ChatGPT show
 
 0.2.3 on the phone: ChatGPT, Gemini and Claude answered and replied to each other. Grok got each message, but its answer was still not read. Public notes from people who inspected grok.com in December 2026 say it draws the chat as a recycled list, with only the rows near the visible part present. A long message on a phone screen pushes the answer out of that part, so there was nothing to find. 0.2.4 scrolls to the end before each read, orders messages by position, and compares message ids, because two answers can have the same words. The old driver fails and the new one passes on a mock page built that way. This is not confirmed on the live site.
 
+## A hidden label can look like the answer
+
+0.2.5 on the phone: ChatGPT's bubble said only "ChatGPT said:", or stayed on "is writing" after the page had finished. The locator `[data-conversation-role='assistant']` matches a hidden heading, not the reply. 0.2.4 had also added a fallback that read hidden text, which turned that heading into an answer. 0.2.6 uses the reply bodies of the page versions reported in December 2026, never that heading, and waits longer for the text to settle when the page gave no sign of writing. Claude's line about what it is thinking was read as part of its answer and is now skipped. Tested on mock pages only.
+
 ## Voice turns are not phone-tested
 
 0.1.8 added Turns mode. It has not been run on a phone. A site redesign can hide the composer, and voice that plays only through Web Audio may never produce a playback level. Until a signed-in phone run says otherwise, treat the adapter locators and the silence gate as unproven.

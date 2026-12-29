@@ -361,7 +361,8 @@ class TileManager(private val appContext: Context) : TileWebViewFactory.Host {
     }
 
     /** The note in front of [text], unless this AI's open chat has already had it. */
-    private fun withRoomNote(service: AiService, text: String): String {
+    private fun withRoomNote(service: AiService, message: String): String {
+        val text = message + "\n\n" + RoomNote.SHORT
         val room = recipients()
         val known = toldRoom.put(service, room)
         return when {

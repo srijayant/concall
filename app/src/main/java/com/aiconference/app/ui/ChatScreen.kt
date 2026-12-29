@@ -43,6 +43,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -324,7 +325,7 @@ private fun Thread(
                 message.failed -> Reply(from, "See why", message.text) {
                     onRead(message)
                 }
-                else -> Reply(from, "Read all", message.text) { onRead(message) }
+                else -> Reply(from, "Open", message.text) { onRead(message) }
             }
         }
         if (queued.isNotBlank()) {
@@ -356,6 +357,7 @@ private fun MyBubble(text: String) {
 
 @Composable
 private fun Reply(from: AiService, action: String, text: String, onClick: () -> Unit) {
+    var cut by remember(text) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Badge(from)
         Surface(
@@ -368,9 +370,9 @@ private fun Reply(from: AiService, action: String, text: String, onClick: () -> 
             Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth()) {
                     Text(from.label, color = from.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(action, color = Look.Quiet, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(if (cut) "Read all" else action, color = Look.Quiet, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
-                Text(text, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(text, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 10, overflow = TextOverflow.Ellipsis, onTextLayout = { cut = it.hasVisualOverflow })
             }
         }
     }

@@ -173,7 +173,7 @@ object ComposerDriver {
                 if (node.nodeType !== 1) return;
                 var tag = node.tagName.toUpperCase();
                 if (/^(BUTTON|SCRIPT|STYLE|SVG|TEXTAREA|INPUT|NOSCRIPT|TEMPLATE)$/.test(tag)) return;
-                if (node.getAttribute('role') === 'button' || node.isContentEditable) return;
+                if (/^(button|status)$/.test(node.getAttribute('role') || '') || node.isContentEditable) return;
                 if (notTheAnswer.some(function(sel) { return node.matches(sel); })) return;
                 if (tag === 'BR') { out.push('\n'); return; }
                 var style = getComputedStyle(node);
@@ -196,7 +196,10 @@ object ComposerDriver {
                 readInto(el, out, false);
                 // Some pages animate the words in a way that looks hidden. Then take what the browser shows.
                 var text = out.join('');
-                if (!text.trim() && !notTheAnswer.some(function(sel) { return el.querySelector(sel); })) text = el.innerText || '';
+                if (/^[•\s]*$/.test(text)) text = '';
+                // Not when it holds a heading or a label: those are often there before the answer is.
+                if (!text.trim() && !el.closest('.sr-only') && !el.querySelector('.sr-only,h1,h2,h3,h4,h5,h6') &&
+                    !notTheAnswer.some(function(sel) { return el.matches(sel) || el.querySelector(sel); })) text = el.innerText || '';
                 return text.replace(/[ \t]+\n/g, '\n')
                   .replace(/\n{3,}/g, '\n\n').trim();
               }
@@ -219,7 +222,7 @@ object ComposerDriver {
               // Which message this is, where the page says so.
               function idOf(el) {
                 for (var up = el, i = 0; up && i < 8; up = up.parentElement, i++) {
-                  var id = up.getAttribute('data-message-id') || up.getAttribute('data-plane-row') || (/^response-/.test(up.id) ? up.id : '');
+                  var id = up.getAttribute('data-message-id') || up.getAttribute('data-chatgpt-selection-message-id') || up.getAttribute('data-turn-key') || up.getAttribute('data-plane-row') || (/^response-/.test(up.id) ? up.id : '');
                   if (id) return id;
                 }
                 return '';

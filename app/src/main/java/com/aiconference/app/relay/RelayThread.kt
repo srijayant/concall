@@ -50,8 +50,7 @@ object RelayThread {
                     "Here is what the others in the group said.\n\n$quoted\n\n" + if (said != null) {
                             "And here is what I say:\n$said"
                         } else {
-                            "Reply to them in a few sentences. Say what you agree with, " +
-                                "what you would change, and why. If you have nothing new to add, " +
+                            "Answer them. Say what you agree with, or what you would change and why. If you have nothing new to add, " +
                                 "reply with only the word PASS."
                         },
                 )
