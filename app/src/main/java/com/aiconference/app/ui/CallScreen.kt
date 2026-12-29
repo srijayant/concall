@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aiconference.app.tiles.AiService
@@ -175,7 +176,7 @@ private fun Choice(label: String, on: Boolean, modifier: Modifier, onClick: () -
         modifier = modifier.semantics { selected = on },
     ) {
         Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, fontSize = boxedText(15.sp, 17.dp), fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }
@@ -252,8 +253,14 @@ private fun CallRow(service: AiService, note: String, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Badge(service, 40.dp)
-            Text(service.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(note, fontSize = 15.sp, color = Look.QuietOnInk)
+            Text(service.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                note,
+                fontSize = 15.sp,
+                color = Look.QuietOnInk,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -279,6 +286,6 @@ private fun CallButton(
             fill = fill ?: if (on) Color.White else Look.InkRaised,
             ink = if (on && fill == null) Look.Ink else Color.White,
         )
-        Text(label, fontSize = 14.sp, maxLines = 1)
+        Text(label, fontSize = boxedText(14.sp, 15.dp), maxLines = 1)
     }
 }

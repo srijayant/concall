@@ -26,13 +26,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -55,20 +54,13 @@ object Look {
     val Stop = Color(0xFFC62F3B)
     val Ready = Color(0xFF0B7058)
 
-    @OptIn(ExperimentalTextApi::class)
-    private fun face(file: Int, weight: FontWeight) = Font(
-        file,
-        weight = weight,
-        variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
-    )
-
     val Body = FontFamily(
-        face(R.font.figtree, FontWeight.Normal),
-        face(R.font.figtree, FontWeight.Medium),
-        face(R.font.figtree, FontWeight.SemiBold),
-        face(R.font.figtree, FontWeight.Bold),
+        Font(R.font.figtree_regular, FontWeight.Normal),
+        Font(R.font.figtree_medium, FontWeight.Medium),
+        Font(R.font.figtree_semibold, FontWeight.SemiBold),
+        Font(R.font.figtree_bold, FontWeight.Bold),
     )
-    private val Display = FontFamily(face(R.font.bricolage_grotesque, FontWeight.Bold))
+    private val Display = FontFamily(Font(R.font.bricolage_grotesque_bold, FontWeight.Bold))
 
     fun heading(size: TextUnit) = TextStyle(
         fontFamily = Display,
@@ -79,6 +71,11 @@ object Look {
 }
 
 val AiService.monogram: String get() = label.take(2)
+
+/** Text in a box that cannot grow. Follows the phone's font size, up to [most]. */
+@Composable
+fun boxedText(size: TextUnit, most: Dp): TextUnit =
+    with(LocalDensity.current) { minOf(size.toPx(), most.toPx()).toSp() }
 
 /** A full screen that covers the live pages and keeps touches from reaching them. */
 @Composable
@@ -117,7 +114,7 @@ fun Badge(service: AiService, size: Dp = 36.dp) {
             service.monogram,
             color = Color.White,
             fontWeight = FontWeight.Bold,
-            fontSize = (size.value * 0.4f).sp,
+            fontSize = boxedText((size.value * 0.4f).sp, size * 0.42f),
         )
     }
 }

@@ -129,7 +129,7 @@ private fun NameTag(person: Person, onClick: () -> Unit, modifier: Modifier = Mo
         },
     ) {
         Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-            Text(service.label, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(service.label, fontSize = boxedText(14.sp, 16.dp), fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
@@ -274,7 +274,7 @@ fun AnswerScreen(
                     modifier = Modifier.weight(1f).semantics { selected = on },
                 ) {
                     Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                        Text(service.label, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(service.label, fontSize = boxedText(14.sp, 16.dp), fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
